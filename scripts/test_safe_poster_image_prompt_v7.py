@@ -8,9 +8,9 @@ from app.generation.image_generator import (
 )
 
 
-EXPECTED_NORMAL_PROMPT_VERSION = "movie_news_image_v7"
+EXPECTED_NORMAL_PROMPT_VERSION = "movie_news_image_v8"
 EXPECTED_FALLBACK_PROMPT_VERSION = (
-    "movie_news_image_moderation_fallback_v10"
+    "movie_news_image_moderation_fallback_v11"
 )
 
 
@@ -99,9 +99,10 @@ def main() -> int:
         "САМОДЕЛЬНОГО ПОСТЕРА",
         "коллаж из двух или нескольких оригинальных мини-постеров",
         "не должен быть копией официального постера",
-        "По умолчанию предпочитай светлую визуальную подачу.",
-        "Не используй тёмные, ночные или слабо освещённые сцены без явной",
-        "равнозначен, выбирай светлое.",
+        "По умолчанию предпочитай умеренно светлые тона.",
+        "Тёмные и ночные сцены",
+        "уместны, когда их оправдывает сюжет конкретной новости.",
+        "глянец, контрастность и объёмность кадра",
         '"title":"Practical Magic 2 challenges Spider-Man: Brand New Day"',
         '"summary":"The release is compared with Spider-Man: Brand New Day at the box office."',
     )
@@ -109,7 +110,7 @@ def main() -> int:
     for fragment in required_normal_fragments:
         if fragment not in normal_request.prompt:
             raise AssertionError(
-                "NORMAL v6 missing fragment: "
+                f"{EXPECTED_NORMAL_PROMPT_VERSION} missing fragment: "
                 f"{fragment!r}"
             )
 
@@ -132,6 +133,8 @@ def main() -> int:
         "Это НЕ режим абстрактных универсальных картинок",
         "сделай свой оригинальный постер, а не копию официального",
         "коллаж из нескольких",
+        "портрет участника в обычной одежде, монтажный монитор",
+        "которые относятся к её собственному сюжету.",
         "По умолчанию предпочитай светлую визуальную подачу.",
         "Не используй тёмные, ночные или слабо освещённые сцены без явной",
         "равнозначен, выбирай светлое.",
@@ -140,7 +143,7 @@ def main() -> int:
     for fragment in required_fallback_fragments:
         if fragment not in fallback_request.prompt:
             raise AssertionError(
-                "Fallback v8 missing fragment: "
+                f"{EXPECTED_FALLBACK_PROMPT_VERSION} missing fragment: "
                 f"{fragment!r}"
             )
 
@@ -152,7 +155,7 @@ def main() -> int:
     for fragment in forbidden_fallback_fragments:
         if fragment in fallback_request.prompt:
             raise AssertionError(
-                "Fallback v8 still contains legacy semantic fallback: "
+                "Fallback prompt still contains legacy semantic fallback: "
                 f"{fragment!r}"
             )
 
@@ -162,16 +165,16 @@ def main() -> int:
         )
 
     print(
-        "NORMAL v6 safe custom-poster strategy: OK"
+        "Normal prompt safe custom-poster strategy: OK"
     )
     print(
-        "NORMAL v6 multi-film poster collage strategy: OK"
+        "Normal prompt multi-film poster collage strategy: OK"
     )
     print(
-        "Fallback v8 keeps factual title/summary: OK"
+        "Fallback prompt keeps factual title/summary: OK"
     )
     print(
-        "Fallback v8 avoids legacy semantic abstraction: OK"
+        "Fallback prompt avoids legacy semantic abstraction: OK"
     )
     print(
         "OpenAI requests: not performed"
