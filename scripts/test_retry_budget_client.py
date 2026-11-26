@@ -32,7 +32,7 @@ async def main():
     with TemporaryDirectory() as directory:
         budget = retry.RetryBudget(Path(directory)/'ledger', Decimal('1'))
         client = retry.BudgetClient(budget, api_key='fake',max_retries=2)
-        await client.responses.create(model='gpt-6.1-sol',input='Fake data')
+        await client.responses.create(model='gpt-6.2-sol',input='Fake data')
         await client.images.generate(model='gpt-image-2.5-flare',size='1024x1024',quality='medium',n=1,prompt='Fake image')
         assert budget.total == Decimal('.03441000')
         assert len(clients[0].calls) == len(clients[0].images.calls) == 1

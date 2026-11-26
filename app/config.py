@@ -118,7 +118,7 @@ class Settings(BaseSettings):
     )
 
     openai_ranking_model: str = Field(
-        default="gpt-6.1-sol",
+        default="gpt-6.2-sol",
         min_length=1,
         max_length=128,
         validation_alias=(
@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     )
 
     openai_generation_model: str = Field(
-        default="gpt-6.1-sol",
+        default="gpt-6.2-sol",
         min_length=1,
         max_length=128,
         validation_alias=(

@@ -1270,9 +1270,24 @@ async def run_daily_production_workflow(
                 "[ranking] resolve reservation/state",
             )
 
+            ranking_settings = settings
+            if background_resume_id is not None:
+                async with pool.acquire() as connection:
+                    saved_model = await connection.fetchval(
+                        "SELECT model_name FROM top3_news.ranking_runs WHERE ranking_run_id=$1",
+                        background_resume_id,
+                    )
+                if not saved_model:
+                    raise DailyProductionWorkflowError(
+                        "В сохранённом ранжировании отсутствует модель."
+                    )
+                ranking_settings = settings.model_copy(
+                    update={"openai_ranking_model": saved_model}
+                )
+
             ranking_runtime = (
                 create_openai_event_ranking_runtime(
-                    settings
+                    ranking_settings
                 )
             )
 

@@ -2,9 +2,8 @@
 
 TOP 3 NEWS — production-проект для автоматического поиска, анализа, отбора, подготовки и публикации трёх главных киноновостей дня в Telegram.
 
-Текущее изменение 2026-10-06: возврат pipeline к 3309878 без Image Prompt Agent
-и обновление моделей на gpt-6.1-sol / gpt-image-2.5-flare.
-Подробности: [откат и обновление моделей](docs/MODEL_ONLY_ROLLBACK.md).
+Для ранжирования и генерации текста используется `gpt-6.2-sol`, для изображений —
+`gpt-image-2.5-flare`. [История отката Image Prompt Agent](docs/MODEL_ONLY_ROLLBACK.md).
 
 Система строится как ежедневный restart-safe pipeline:
 

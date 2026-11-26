@@ -67,7 +67,7 @@ class BudgetClient:
     async def create_response(self, **kwargs):
         if self.deny_ranking:
             raise RuntimeError('Paid ranking replay is forbidden; reuse saved ranking')
-        if kwargs['model'] != 'gpt-6.1-sol':
+        if kwargs['model'] not in ('gpt-6.1-sol', 'gpt-6.2-sol'):
             raise ValueError('Unexpected retry text model')
         output_limit = 30000 if self.ranking else 5000
         kwargs.update(max_output_tokens=output_limit, reasoning={'effort': 'low'}, max_tool_calls=1)
