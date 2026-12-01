@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,6 +33,10 @@ _TRAILER_MARKERS = (
     "трейлер",
     "тизер",
 )
+
+_RIGHTS_HOLDER_HOSTS = frozenset({
+    "starwars.com", "www.starwars.com", "lucasfilm.com", "www.lucasfilm.com",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +263,15 @@ async def enrich_official_trailer(
     checked_video_urls: list[str] = []
     verification_reasons: list[str] = []
     oembed_error_count = 0
+    # Страница анонса с несколькими роликами не доказывает официальный статус
+    # каждого из них. В таком случае используем обычную проверку канала и текста.
+    final_url = urlsplit(article.final_url)
+    rights_holder_page = (
+        len(youtube_candidate_urls) == 1
+        and final_url.scheme == "https"
+        and final_url.netloc in _RIGHTS_HOLDER_HOSTS
+        and any(marker in normalized_source_title.casefold() for marker in _TRAILER_MARKERS)
+    )
 
     for video_url in youtube_candidate_urls:
         try:
@@ -278,6 +292,7 @@ async def enrich_official_trailer(
             metadata,
             source_title=normalized_source_title,
             source_summary=normalized_source_summary,
+            rights_holder_page=rights_holder_page,
         )
 
         verification_reasons.append(

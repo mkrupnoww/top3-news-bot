@@ -509,10 +509,10 @@ def test_build_request() -> None:
     ] == [3, 2, 1]
 
     assert EVENT_EVALUATOR_VERSION == (
-        "event_ranking_evaluator_v11"
+        "event_ranking_evaluator_v12"
     )
     assert EVENT_PROMPT_VERSION == (
-        "movie_news_event_ranking_prompt_v8"
+        "movie_news_event_ranking_prompt_v9"
     )
     assert STORY_CLUSTER_VERIFIER_PROMPT_VERSION == (
         "movie_news_story_cluster_verifier_v1"

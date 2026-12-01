@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from app.generation.youtube_oembed import (
     YouTubeOEmbedMetadata,
@@ -23,6 +24,33 @@ _OFFICIAL_MARKERS = (
     "official",
     "официаль",
 )
+
+# Адрес канала берётся из YouTube oEmbed, где он привязан к ролику.
+_OFFICIAL_CHANNEL_PATHS = frozenset({
+    "/@starwars",
+    "/channel/UCZGYJFUizSax-yElQaFDp5Q",
+})
+
+
+def _is_known_official_channel(author_url: str) -> bool:
+    try:
+        url = urlsplit(author_url)
+    except ValueError:
+        return False
+    if url.scheme != "https" or url.netloc not in {"youtube.com", "www.youtube.com"}:
+        return False
+    path = url.path.rstrip("/")
+    return (path.casefold() if path.startswith("/@") else path) in _OFFICIAL_CHANNEL_PATHS
+
+
+def _video_project_matches_source(video_title: str, source_text: str) -> bool:
+    project = re.split(r"\||\b(?:official|trailer|teaser|официаль\w*|трейлер|тизер)\b",
+                       video_title, maxsplit=1)[0]
+    words = _WORD_PATTERN.findall(project)
+    if not words:
+        return False
+    source_words = " ".join(_WORD_PATTERN.findall(source_text))
+    return f" {' '.join(words)} " in f" {source_words} "
 
 _GENERIC_AUTHOR_TOKENS = {
     "official",
@@ -135,6 +163,7 @@ def verify_official_trailer(
     *,
     source_title: str,
     source_summary: str,
+    rights_holder_page: bool = False,
 ) -> OfficialTrailerVerification:
     """
     Проверяет уже найденный YouTube-ролик.
@@ -142,11 +171,9 @@ def verify_official_trailer(
     Проверка намеренно консервативна:
     - исходная новость должна быть о trailer/teaser;
     - YouTube title должен быть о trailer/teaser;
-    - хотя бы источник или YouTube title должны
-      явно содержать marker official;
-    - название YouTube-канала должно быть связано
-      с исходной новостью хотя бы одним значимым
-      токеном либо полным совпадением.
+    - официальность подтверждается каналом из реестра, страницей
+      правообладателя либо явным указанием в тексте и связью канала с новостью;
+    - для подтверждения по каналу или странице сверяется название проекта.
 
     Функция ничего не ищет в интернете и не выполняет
     сетевых запросов.
@@ -186,6 +213,16 @@ def verify_official_trailer(
             verified=False,
             official_trailer_url=None,
             reason="youtube_title_is_not_trailer",
+        )
+
+    if _video_project_matches_source(normalized_video_title, normalized_source_text) and (
+        rights_holder_page or _is_known_official_channel(metadata.author_url)
+    ):
+        return OfficialTrailerVerification(
+            verified=True,
+            official_trailer_url=metadata.canonical_url,
+            reason="verified_official_trailer",
+            official_trailer_channel_name=metadata.author_name.strip(),
         )
 
     if not (

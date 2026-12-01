@@ -1,6 +1,23 @@
+from dataclasses import replace
+
 from app.generation.official_trailer_verifier import (
     verify_official_trailer,
 )
+
+
+def test_official_evidence_without_marker() -> None:
+    video = replace(
+        build_metadata(title="Star Wars: Starfighter | Teaser Trailer", author_name="Star Wars"),
+        author_url="https://www.youtube.com/@StarWars",
+    )
+    news = dict(source_title="‘Star Wars: Starfighter’ Trailer", source_summary="Disney released the first trailer.")
+    assert verify_official_trailer(video, **news).verified
+    imitation = replace(video, author_url="https://www.youtube.com/@StarWarsFan")
+    assert not verify_official_trailer(imitation, **news).verified
+    assert verify_official_trailer(imitation, **news, rights_holder_page=True).verified
+    assert not verify_official_trailer(
+        video, source_title="Star Wars: Ahsoka gets a new teaser", source_summary="",
+    ).verified
 from app.generation.youtube_oembed import (
     YouTubeOEmbedMetadata,
 )
@@ -197,6 +214,7 @@ def main() -> int:
     test_unrelated_video()
     test_unconfirmed_channel()
     test_missing_official_marker()
+    test_official_evidence_without_marker()
     test_non_trailer_source()
     test_channel_token_match()
 
