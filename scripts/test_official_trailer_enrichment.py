@@ -323,7 +323,7 @@ async def test_missing_youtube_iframe() -> None:
     assert result.official_trailer_url is None
     assert (
         result.reason
-        == "youtube_iframe_not_found"
+        == "youtube_candidate_not_found"
     )
     assert result.youtube_candidate_urls == ()
     assert result.checked_video_urls == ()
