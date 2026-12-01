@@ -20,6 +20,35 @@ WATCH_URL = (
 )
 
 
+async def test_rights_holder_trailer_page() -> None:
+    async def resolver(hostname, port):
+        return ("93.184.216.34",)
+
+    article = httpx.MockTransport(lambda request: httpx.Response(
+        200, headers={"Content-Type": "text/html"},
+        text=f'<a href="{WATCH_URL}">Watch the trailer</a>',
+    ))
+    youtube = httpx.MockTransport(lambda request: httpx.Response(200, json={
+        "provider_name": "YouTube",
+        "title": "Star Wars: Starfighter | Teaser Trailer",
+        "author_name": "Distribution Partner",
+        "author_url": "https://www.youtube.com/@DistributionPartner",
+    }))
+    inputs = dict(
+        source_title="Star Wars: Starfighter Teaser Trailer and Poster Art",
+        source_summary="Watch the first teaser.", resolver=resolver,
+        article_transport=article, youtube_transport=youtube,
+    )
+    official = await enrich_official_trailer(
+        source_url="https://www.starwars.com/news/starfighter-trailer", **inputs,
+    )
+    imitation = await enrich_official_trailer(
+        source_url="https://starwars.com.example.org/news/starfighter-trailer", **inputs,
+    )
+    assert official.official_trailer_url == WATCH_URL
+    assert imitation.reason == "official_trailer_not_verified"
+
+
 async def fake_public_resolver(
     hostname: str,
     port: int,
@@ -527,6 +556,7 @@ async def main() -> int:
     await test_non_trailer_short_circuit()
     await test_article_download_failure()
     await test_missing_youtube_iframe()
+    await test_rights_holder_trailer_page()
     await test_multiple_candidates()
     await test_oembed_failure_best_effort()
 
