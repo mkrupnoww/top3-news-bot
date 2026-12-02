@@ -29,6 +29,7 @@ def build_metadata(
         "Primetime | Official Trailer HD | A24"
     ),
     author_name: str = "A24",
+    author_url: str = "https://www.youtube.com/@A24",
 ) -> YouTubeOEmbedMetadata:
     """Создаёт локальные тестовые metadata."""
 
@@ -40,9 +41,7 @@ def build_metadata(
         ),
         title=title,
         author_name=author_name,
-        author_url=(
-            "https://www.youtube.com/@A24"
-        ),
+        author_url=author_url,
     )
 
 
@@ -118,6 +117,7 @@ def test_unconfirmed_channel() -> None:
     result = verify_official_trailer(
         build_metadata(
             author_name="Movie Uploads",
+            author_url="https://www.youtube.com/@MovieUploads",
         ),
         source_title=(
             "Primetime trailer released"
@@ -144,6 +144,7 @@ def test_missing_official_marker() -> None:
     result = verify_official_trailer(
         build_metadata(
             title="Primetime Trailer HD | A24",
+            author_url="https://www.youtube.com/@A24Fan",
         ),
         source_title=(
             "Primetime trailer arrives"
@@ -195,6 +196,7 @@ def test_channel_token_match() -> None:
         build_metadata(
             title="Film | Official Trailer | Amazon MGM Studios",
             author_name="Amazon MGM Studios",
+            author_url="https://www.youtube.com/@AmazonMGMStudios",
         ),
         source_title="Amazon MGM releases official trailer for Film",
         source_summary="The new trailer is now online.",

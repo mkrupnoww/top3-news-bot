@@ -1,7 +1,9 @@
+import asyncio
 from dataclasses import dataclass, replace
 from collections.abc import Awaitable, Callable
+from html.parser import HTMLParser
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -24,6 +26,9 @@ from app.generation.trailer_extractor import (
     build_youtube_watch_url,
     extract_youtube_document_urls,
 )
+from app.generation.trailer_publishers import (
+    TrailerPublisher, publisher_for_channel, publisher_for_site, publishers_mentioned,
+)
 from app.generation.youtube_oembed import (
     YouTubeOEmbedError,
     fetch_youtube_oembed_metadata,
@@ -37,25 +42,73 @@ _TRAILER_MARKERS = (
     "тизер",
 )
 
-_RIGHTS_HOLDER_HOSTS = frozenset({
-    "starwars.com", "www.starwars.com", "lucasfilm.com", "www.lucasfilm.com",
-    "press.amazonmgmstudios.com", "www.primevideo.com", "primevideo.com",
-})
-
 _VIDEO_RENDERER_ID = re.compile(r'"videoRenderer"\s*:\s*\{\s*"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"')
-_PRIME_VIDEO_CHANNEL_URLS = frozenset({
-    "https://www.youtube.com/@primevideo", "https://youtube.com/@primevideo",
-})
+_ANNOUNCEMENT_LABEL = re.compile(
+    r"official (?:film |movie )?(?:website|site|trailer page|press release)|официальн\w* (?:сайт|страниц\w*|пресс-релиз)", re.I,
+)
 
 
-async def _search_prime_video_trailers(
-    project: str, *, timeout: float, transport: httpx.AsyncBaseTransport | None,
+def _is_trailer_title(title: str) -> bool:
+    return any(marker in title.casefold() for marker in _TRAILER_MARKERS)
+
+
+def _quoted_project(title: str) -> str | None:
+    for match in re.finditer(r'[«“‘"]([^»”’"]{2,100})[»”’"]', title):
+        project = match[1].strip()
+        if project:
+            return project
+    return None
+
+
+class _AnnouncementLinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.href = None
+        self.label = []
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            attributes = dict(attrs)
+            self.href = attributes.get("href")
+            self.label = [attributes.get("title") or "", attributes.get("aria-label") or ""]
+
+    def handle_data(self, data):
+        if self.href:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href:
+            if _ANNOUNCEMENT_LABEL.search(" ".join(self.label)):
+                self.links.append(self.href)
+            self.href = None
+
+
+def _announcement_links(document: str, article_url: str) -> tuple[str, ...]:
+    parser = _AnnouncementLinkParser()
+    parser.feed(document)
+    source_host = urlsplit(article_url).hostname
+    links = set()
+    for href in parser.links:
+        try:
+            url = urlsplit(urljoin(article_url, href))
+        except ValueError:
+            continue
+        if (url.scheme == "https" and url.hostname and url.hostname != source_host
+                and url.username is None and url.password is None
+                and url.hostname.removeprefix("www.") not in {"youtube.com", "youtu.be"}):
+            links.add(url._replace(fragment="", query="").geturl().rstrip("/"))
+    return tuple(sorted(links))
+
+
+async def _search_publisher_trailers(
+    publisher: TrailerPublisher, project: str, *, timeout: float, transport: httpx.AsyncBaseTransport | None,
 ) -> tuple[str, ...]:
-    """Ищет несколько кандидатов внутри канала Prime Video, без общего поиска."""
+    """Ищет несколько кандидатов внутри канала компании, без общего поиска."""
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             async with client.stream(
-                "GET", "https://www.youtube.com/@PrimeVideo/search", params={"query": project},
+                "GET", f"https://www.youtube.com/@{publisher.youtube_handle}/search", params={"query": project},
             ) as response:
                 response.raise_for_status()
                 content = bytearray()
@@ -84,6 +137,7 @@ class OfficialTrailerEnrichmentResult:
     oembed_error_count: int
     error_type: str | None
     official_trailer_channel_name: str | None = None
+    evidence: dict[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +153,7 @@ class OfficialTrailerPreflightResult:
     verified_news_ids: tuple[int, ...]
     unverified_required_news_ids: tuple[int, ...]
     reasons_by_news_id: tuple[tuple[int, str], ...]
+    evidence_by_news_id: tuple[tuple[int, dict[str, str]], ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -198,6 +253,7 @@ async def enrich_official_trailer(
         httpx.AsyncBaseTransport | None
     ) = None,
     youtube_search_transport: httpx.AsyncBaseTransport | None = None,
+    related_source_urls: tuple[str, ...] = (),
 ) -> OfficialTrailerEnrichmentResult:
     """
     Ищет официальный трейлер внутри исходной статьи.
@@ -244,162 +300,141 @@ async def enrich_official_trailer(
             error_type=None,
         )
 
-    try:
-        article = await download_article_document(
-            normalized_source_url,
-            timeout_seconds=article_timeout_seconds,
+    source_text = f"{normalized_source_title} {normalized_source_summary}"
+    candidates: list[str] = []
+    checked: list[str] = []
+    reasons: list[str] = []
+    metadata_cache = {}
+    announcement_sources: dict[str, set[str]] = {}
+    article_final_url = None
+    project = None
+    article_error = None
+    oembed_errors = 0
+
+    async def download(url):
+        return await download_article_document(
+            url, timeout_seconds=article_timeout_seconds,
             max_response_bytes=article_max_response_bytes,
-            max_redirects=article_max_redirects,
-            resolver=resolver,
+            max_redirects=article_max_redirects, resolver=resolver,
             transport=article_transport,
         )
-    except ArticleDownloadError as error:
+
+    def result(reason, *, verification=None, evidence=None):
         return OfficialTrailerEnrichmentResult(
             attempted=True,
-            verified=False,
-            official_trailer_url=None,
-            reason="article_download_failed",
-            article_final_url=None,
-            youtube_candidate_urls=(),
-            checked_video_urls=(),
-            verification_reasons=(),
-            oembed_error_count=0,
-            error_type=type(error).__name__,
+            verified=verification is not None,
+            official_trailer_url=verification.official_trailer_url if verification else None,
+            reason=reason,
+            article_final_url=article_final_url,
+            youtube_candidate_urls=tuple(candidates),
+            checked_video_urls=tuple(checked),
+            verification_reasons=tuple(reasons),
+            oembed_error_count=oembed_errors,
+            error_type=article_error if reason == "article_download_failed" else None,
+            official_trailer_channel_name=verification.official_trailer_channel_name if verification else None,
+            evidence=evidence,
         )
 
-    html_content = _decode_html_document(
-        article.content
-    )
-
-    youtube_candidate_urls = list(extract_youtube_document_urls(html_content))
-
-    if not youtube_candidate_urls:
-        return OfficialTrailerEnrichmentResult(
-            attempted=True,
-            verified=False,
-            official_trailer_url=None,
-            reason="youtube_candidate_not_found",
-            article_final_url=article.final_url,
-            youtube_candidate_urls=(),
-            checked_video_urls=(),
-            verification_reasons=(),
-            oembed_error_count=0,
-            error_type=None,
-        )
-
-    checked_video_urls: list[str] = []
-    verification_reasons: list[str] = []
-    oembed_error_count = 0
-    # Страница анонса с несколькими роликами не доказывает официальный статус
-    # каждого из них. В таком случае используем обычную проверку канала и текста.
-    final_url = urlsplit(article.final_url)
-    rights_holder_page = (
-        len(youtube_candidate_urls) == 1
-        and final_url.scheme == "https"
-        and final_url.netloc in _RIGHTS_HOLDER_HOSTS
-        and any(marker in normalized_source_title.casefold() for marker in _TRAILER_MARKERS)
-    )
-    source_text = f"{normalized_source_title} {normalized_source_summary}"
-    can_search_prime_video = bool(re.search(r"\b(?:amazon|prime\s+video)\b", source_text, re.I))
-    original_candidate_count = len(youtube_candidate_urls)
-    searched_prime_video = False
-
-    for candidate_index, video_url in enumerate(youtube_candidate_urls):
-        try:
-            metadata = await fetch_youtube_oembed_metadata(
-                video_url,
-                timeout_seconds=youtube_timeout_seconds,
-                transport=youtube_transport,
+    async def check_candidates(urls, *, article_url=None, recognized_page=False, search_publisher=None):
+        nonlocal oembed_errors, project
+        for video_url in urls:
+            if video_url not in metadata_cache:
+                candidates.append(video_url)
+                try:
+                    metadata_cache[video_url] = await fetch_youtube_oembed_metadata(
+                        video_url, timeout_seconds=youtube_timeout_seconds, transport=youtube_transport,
+                    )
+                except YouTubeOEmbedError:
+                    metadata_cache[video_url] = None
+                    oembed_errors += 1
+                    continue
+                checked.append(video_url)
+            metadata = metadata_cache[video_url]
+            if metadata is None:
+                continue
+            channel = publisher_for_channel(metadata.author_url)
+            if search_publisher is not None and channel != search_publisher:
+                continue
+            verification = verify_official_trailer(
+                metadata, source_title=normalized_source_title,
+                source_summary=normalized_source_summary, rights_holder_page=recognized_page,
             )
-        except YouTubeOEmbedError:
-            oembed_error_count += 1
-            continue
+            reasons.append(verification.reason)
+            if verification.verified:
+                if channel is not None:
+                    publisher_page = f"https://www.youtube.com/channel/{channel.youtube_channel_id}"
+                    basis = "official_channel"
+                elif recognized_page:
+                    publisher_page = article_url
+                    basis = "rights_holder_announcement"
+                else:
+                    publisher_page = article_url
+                    basis = "article_and_channel_attribution"
+                return result(verification.reason, verification=verification, evidence={
+                    "basis": basis, "url": publisher_page, "video_url": video_url,
+                })
+            if project is None:
+                project = matching_trailer_project(metadata.title, source_text)
+        return None
 
-        checked_video_urls.append(
-            metadata.canonical_url
-        )
-
-        verification = verify_official_trailer(
-            metadata,
-            source_title=normalized_source_title,
-            source_summary=normalized_source_summary,
-            rights_holder_page=rights_holder_page and candidate_index < original_candidate_count,
-        )
-
-        verification_reasons.append(
-            verification.reason
-        )
-
-        from_prime_search = candidate_index >= original_candidate_count
-        if (
-            verification.verified
-            and verification.official_trailer_url
-            is not None
-            and (
-                not from_prime_search
-                or metadata.author_url.casefold().rstrip("/") in _PRIME_VIDEO_CHANNEL_URLS
-            )
-        ):
-            return OfficialTrailerEnrichmentResult(
-                attempted=True,
-                verified=True,
-                official_trailer_url=(
-                    verification.official_trailer_url
-                ),
-                reason="verified_official_trailer",
-                article_final_url=article.final_url,
-                youtube_candidate_urls=(
-                    tuple(youtube_candidate_urls)
-                ),
-                checked_video_urls=tuple(
-                    checked_video_urls
-                ),
-                verification_reasons=tuple(
-                    verification_reasons
-                ),
-                oembed_error_count=oembed_error_count,
-                error_type=None,
-                official_trailer_channel_name=(
-                    verification
-                    .official_trailer_channel_name
-                ),
-            )
-
-        if can_search_prime_video and not searched_prime_video:
-            project = matching_trailer_project(metadata.title, source_text)
-            if project:
-                searched_prime_video = True
-                alternatives = await _search_prime_video_trailers(
-                    project, timeout=youtube_timeout_seconds, transport=youtube_search_transport,
+    try:
+        async with asyncio.timeout(25):
+            for source in dict.fromkeys((normalized_source_url, *related_source_urls[:3])):
+                try:
+                    article = await download(source)
+                except ArticleDownloadError as error:
+                    if source == normalized_source_url:
+                        article_error = type(error).__name__
+                    continue
+                if article_final_url is None:
+                    article_final_url = article.final_url
+                document = _decode_html_document(article.content)
+                urls = extract_youtube_document_urls(document)
+                is_announcement = len(urls) == 1 and _is_trailer_title(normalized_source_title)
+                verified = await check_candidates(
+                    urls[:6], article_url=article.final_url,
+                    recognized_page=is_announcement and publisher_for_site(article.final_url) is not None,
                 )
-                youtube_candidate_urls.extend(url for url in alternatives if url not in youtube_candidate_urls)
+                if verified:
+                    return verified
+                origin = urlsplit(article.final_url).hostname
+                if origin is not None:
+                    for link in _announcement_links(document, article.final_url):
+                        announcement_sources.setdefault(link, set()).add(origin.removeprefix("www."))
 
-    if oembed_error_count == len(
-        youtube_candidate_urls
-    ):
-        reason = "youtube_oembed_unavailable"
-    else:
-        reason = "official_trailer_not_verified"
+            # Ссылку нового правообладателя принимаем для этой новости после
+            # независимых ссылок на одну страницу, привязанную к тому же ролику.
+            leads = [url for url, origins in announcement_sources.items() if len(origins) >= 2 or publisher_for_site(url)]
+            for lead in leads[:2]:
+                try:
+                    article = await download(lead)
+                except ArticleDownloadError:
+                    continue
+                if article.final_url.rstrip("/") != lead.rstrip("/") and not publisher_for_site(article.final_url):
+                    continue
+                urls = extract_youtube_document_urls(_decode_html_document(article.content))
+                if len(urls) == 1:
+                    verified = await check_candidates(urls, article_url=article.final_url, recognized_page=True)
+                    if verified:
+                        return verified
 
-    return OfficialTrailerEnrichmentResult(
-        attempted=True,
-        verified=False,
-        official_trailer_url=None,
-        reason=reason,
-        article_final_url=article.final_url,
-        youtube_candidate_urls=(
-            tuple(youtube_candidate_urls)
-        ),
-        checked_video_urls=tuple(
-            checked_video_urls
-        ),
-        verification_reasons=tuple(
-            verification_reasons
-        ),
-        oembed_error_count=oembed_error_count,
-        error_type=None,
-    )
+            if project is None:
+                project = _quoted_project(normalized_source_title)
+            if project:
+                for publisher in publishers_mentioned(source_text)[:2]:
+                    urls = await _search_publisher_trailers(
+                        publisher, project, timeout=youtube_timeout_seconds,
+                        transport=youtube_search_transport,
+                    )
+                    verified = await check_candidates(urls, search_publisher=publisher)
+                    if verified:
+                        return verified
+    except TimeoutError:
+        return result("trailer_lookup_timeout")
 
+    if not candidates:
+        return result("article_download_failed" if article_final_url is None else "youtube_candidate_not_found")
+    return result("youtube_oembed_unavailable" if not checked else "official_trailer_not_verified")
 
 async def preflight_generation_official_trailers(
     items: tuple[
@@ -411,6 +446,7 @@ async def preflight_generation_official_trailers(
     trailer_enricher: OfficialTrailerEnricher = (
         enrich_official_trailer
     ),
+    related_source_loader: Callable[[int], Awaitable[tuple[str, ...]]] | None = None,
 ) -> OfficialTrailerPreflightResult:
     """
     Проверяет trailer contract до платной text generation.
@@ -430,6 +466,7 @@ async def preflight_generation_official_trailers(
     verified_news_ids: list[int] = []
     unverified_news_ids: list[int] = []
     reasons: list[tuple[int, str]] = []
+    evidence: list[tuple[int, dict[str, str]]] = []
 
     for item in items:
         required = source_requires_official_trailer(
@@ -451,10 +488,17 @@ async def preflight_generation_official_trailers(
             enriched_items.append(item)
             continue
 
+        related_urls = ()
+        if related_source_loader is not None:
+            try:
+                related_urls = await related_source_loader(item.news_id)
+            except TimeoutError:
+                pass
         enrichment = await trailer_enricher(
             source_url=item.source_url,
             source_title=item.title,
             source_summary=item.summary,
+            **({"related_source_urls": related_urls} if related_urls else {}),
         )
 
         reasons.append(
@@ -467,6 +511,8 @@ async def preflight_generation_official_trailers(
             is not None
         ):
             verified_news_ids.append(item.news_id)
+            if enrichment.evidence is not None:
+                evidence.append((item.news_id, enrichment.evidence))
             enriched_items.append(
                 replace(
                     item,
@@ -501,4 +547,5 @@ async def preflight_generation_official_trailers(
             unverified_news_ids
         ),
         reasons_by_news_id=tuple(reasons),
+        evidence_by_news_id=tuple(evidence),
     )

@@ -968,6 +968,36 @@ async def load_generation_combination(
         )
 
 
+async def load_related_trailer_sources(
+    pool: asyncpg.Pool, *, ranking_run_id: int, news_id: int,
+) -> tuple[str, ...]:
+    """До трёх статей из независимых источников того же инфоповода."""
+    async with pool.acquire() as connection:
+        rows = await connection.fetch(
+            """
+            SELECT source_url FROM (
+                SELECT DISTINCT ON (n.source_id)
+                    n.source_url, member.source_weight, n.news_id
+                FROM top3_news.ranking_event_members AS selected
+                JOIN top3_news.ranking_event_members AS member
+                  ON member.ranking_event_id = selected.ranking_event_id
+                 AND member.ranking_run_id = selected.ranking_run_id
+                JOIN top3_news.news_items AS n ON n.news_id = member.news_id
+                JOIN top3_news.news_items AS original ON original.news_id = selected.news_id
+                JOIN top3_news.sources AS source ON source.source_id = n.source_id
+                WHERE selected.ranking_run_id = $1 AND selected.news_id = $2
+                  AND member.is_independent_source AND n.source_id <> original.source_id
+                  AND source.source_type = 'rss'
+                ORDER BY n.source_id, member.source_weight DESC, n.news_id
+            ) AS related
+            ORDER BY source_weight DESC, news_id
+            LIMIT 3
+            """,
+            ranking_run_id, news_id,
+        )
+    return tuple(row["source_url"] for row in rows)
+
+
 async def choose_next_generation_combination(
     pool: asyncpg.Pool,
     *,

@@ -1,4 +1,5 @@
 import inspect
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -56,6 +57,7 @@ from app.db.generation_selection import (
     GenerationTop3Selection,
     choose_next_generation_combination,
     load_generation_combination,
+    load_related_trailer_sources,
 )
 from app.generation.openai_factory import (
     OpenAIGenerationRuntime,
@@ -1507,11 +1509,17 @@ async def run_daily_production_workflow(
                         )
 
                 prepared_generation_items = None
+                trailer_evidence = ()
 
                 if batch_id is None:
+                    async def related_trailer_sources(news_id: int) -> tuple[str, ...]:
+                        return await load_related_trailer_sources(
+                            pool, ranking_run_id=ranking_run_id, news_id=news_id,
+                        )
+
                     trailer_preflight = (
                         await preflight_generation_official_trailers(
-                            selection.items
+                            selection.items, related_source_loader=related_trailer_sources,
                         )
                     )
 
@@ -1572,6 +1580,7 @@ async def run_daily_production_workflow(
                         )
 
                     prepared_generation_items = trailer_preflight.items
+                    trailer_evidence = trailer_preflight.evidence_by_news_id
 
                 if batch_id is None:
 
@@ -1587,6 +1596,13 @@ async def run_daily_production_workflow(
                                 reservation.batch_id
                             ),
                         )
+                        if trailer_evidence and reservation.created_new:
+                            await pool.execute(
+                                """UPDATE top3_news.publication_batches
+                                   SET metadata = jsonb_set(metadata, '{official_trailer_evidence}', $2::jsonb)
+                                   WHERE batch_id = $1""",
+                                reservation.batch_id, json.dumps(dict(trailer_evidence)),
+                            )
 
                     _report_progress(
                         progress,

@@ -85,6 +85,40 @@ async def test_prime_video_search_after_unverified_exclusive() -> None:
     )
 
 
+async def test_independent_articles_corroborate_new_distributor_page() -> None:
+    related = "https://second.example.org/primetime"
+    announcement = "https://new-distributor.example.net/primetime"
+
+    async def resolver(hostname, port):
+        return ("93.184.216.34",)
+
+    def article(request):
+        if request.url.host == "new-distributor.example.net":
+            content = f'<iframe src="https://www.youtube.com/embed/{VIDEO_ID}"></iframe>'
+        else:
+            content = f'<a href="{announcement}">Official film website</a>'
+        return httpx.Response(200, text=content, headers={"Content-Type": "text/html"})
+
+    def oembed(request):
+        return httpx.Response(200, json={
+            "title": "Primetime | First Trailer", "author_name": "New Distributor",
+            "author_url": "https://www.youtube.com/@NewDistributor",
+        })
+
+    inputs = dict(
+        source_url=ARTICLE_URL, source_title="Primetime trailer released", source_summary="",
+        resolver=resolver, article_transport=httpx.MockTransport(article),
+        youtube_transport=httpx.MockTransport(oembed),
+    )
+    unconfirmed = await enrich_official_trailer(**inputs)
+    assert not unconfirmed.verified
+    confirmed = await enrich_official_trailer(**inputs, related_source_urls=(related,))
+    assert confirmed.official_trailer_url == WATCH_URL
+    assert confirmed.evidence == {
+        "basis": "rights_holder_announcement", "url": announcement, "video_url": WATCH_URL,
+    }
+
+
 async def fake_public_resolver(
     hostname: str,
     port: int,
@@ -594,6 +628,7 @@ async def main() -> int:
     await test_missing_youtube_iframe()
     await test_rights_holder_trailer_page()
     await test_prime_video_search_after_unverified_exclusive()
+    await test_independent_articles_corroborate_new_distributor_page()
     await test_multiple_candidates()
     await test_oembed_failure_best_effort()
 

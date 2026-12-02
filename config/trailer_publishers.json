@@ -1,0 +1,253 @@
+[
+  {
+    "name": "Amazon MGM Studios / Prime Video",
+    "aliases": [
+      "amazon",
+      "prime video",
+      "amazon mgm"
+    ],
+    "hosts": [
+      "primevideo.com",
+      "press.amazonmgmstudios.com"
+    ],
+    "youtube_handle": "PrimeVideo",
+    "youtube_channel_id": "UCQJWtTnAHhEG5w4uN0udnUQ",
+    "evidence_url": "https://www.youtube.com/watch?v=4nqSLB4iz8w"
+  },
+  {
+    "name": "Lucasfilm / Star Wars",
+    "aliases": [
+      "lucasfilm",
+      "star wars"
+    ],
+    "hosts": [
+      "starwars.com",
+      "lucasfilm.com"
+    ],
+    "youtube_handle": "StarWars",
+    "youtube_channel_id": "UCZGYJFUizSax-yElQaFDp5Q",
+    "evidence_url": "https://www.starwars.com/news/star-wars-starfighter-trailer"
+  },
+  {
+    "name": "Warner Bros. Pictures",
+    "aliases": [
+      "warner bros",
+      "warner brothers"
+    ],
+    "hosts": [
+      "warnerbros.com"
+    ],
+    "youtube_handle": "WarnerBros",
+    "youtube_channel_id": "UCjmJDM5pRKbUlVIzDYYWb6g",
+    "evidence_url": "https://www.warnerbros.com/"
+  },
+  {
+    "name": "Universal Pictures",
+    "aliases": [
+      "universal pictures",
+      "universal studios"
+    ],
+    "hosts": [
+      "universalpictures.com"
+    ],
+    "youtube_handle": "UniversalPictures",
+    "youtube_channel_id": "UCq0OueAsdxH6b8nyAspwViw",
+    "evidence_url": "https://www.universalpictures.com/"
+  },
+  {
+    "name": "Sony Pictures Entertainment",
+    "aliases": [
+      "sony pictures",
+      "sony pictures entertainment",
+      "columbia pictures"
+    ],
+    "hosts": [
+      "sonypictures.com"
+    ],
+    "youtube_handle": "SonyPictures",
+    "youtube_channel_id": "UCz97F7dMxBNOfGYu3rx8aCw",
+    "evidence_url": "https://www.youtube.com/channel/UCz97F7dMxBNOfGYu3rx8aCw"
+  },
+  {
+    "name": "Paramount Pictures",
+    "aliases": [
+      "paramount pictures",
+      "paramount"
+    ],
+    "hosts": [
+      "paramountmovies.com",
+      "paramount.com",
+      "skydance.com"
+    ],
+    "youtube_handle": "ParamountPictures",
+    "youtube_channel_id": "UCF9imwPMSGz4Vq1NiTWCC7g",
+    "evidence_url": "https://www.youtube.com/channel/UCF9imwPMSGz4Vq1NiTWCC7g"
+  },
+  {
+    "name": "Walt Disney Studios",
+    "aliases": [
+      "walt disney studios",
+      "disney"
+    ],
+    "hosts": [
+      "movies.disney.com"
+    ],
+    "youtube_handle": "Disney",
+    "youtube_channel_id": "UC_5niPa-d35gg88HaS7RrIw",
+    "evidence_url": "https://www.youtube.com/channel/UC_5niPa-d35gg88HaS7RrIw"
+  },
+  {
+    "name": "Marvel Studios",
+    "aliases": [
+      "marvel studios",
+      "marvel entertainment"
+    ],
+    "hosts": [
+      "marvel.com"
+    ],
+    "youtube_handle": "Marvel",
+    "youtube_channel_id": "UCvC4D8onUfXzvjTOM-dBfEA",
+    "evidence_url": "https://www.youtube.com/channel/UCvC4D8onUfXzvjTOM-dBfEA"
+  },
+  {
+    "name": "20th Century Studios",
+    "aliases": [
+      "20th century studios",
+      "20th century fox"
+    ],
+    "hosts": [
+      "20thcenturystudios.com"
+    ],
+    "youtube_handle": "20thCenturyStudios",
+    "youtube_channel_id": "UC2-BeLxzUBSs0uSrmzWhJuQ",
+    "evidence_url": "https://www.20thcenturystudios.com/"
+  },
+  {
+    "name": "Netflix",
+    "aliases": [
+      "netflix"
+    ],
+    "hosts": [
+      "netflix.com",
+      "about.netflix.com"
+    ],
+    "youtube_handle": "Netflix",
+    "youtube_channel_id": "UCWOA1ZGywLbqmigxE4Qlvuw",
+    "evidence_url": "https://help.netflix.com/en/node/14422"
+  },
+  {
+    "name": "Apple TV",
+    "aliases": [
+      "apple tv",
+      "apple original films"
+    ],
+    "hosts": [
+      "tv.apple.com",
+      "apple.com"
+    ],
+    "youtube_handle": "AppleTV",
+    "youtube_channel_id": "UC1Myj674wRVXB9I4c6Hm5zA",
+    "evidence_url": "https://www.youtube.com/channel/UC1Myj674wRVXB9I4c6Hm5zA"
+  },
+  {
+    "name": "Lionsgate",
+    "aliases": [
+      "lionsgate",
+      "lions gate"
+    ],
+    "hosts": [
+      "lionsgate.com"
+    ],
+    "youtube_handle": "LionsgateMovies",
+    "youtube_channel_id": "UCJ6nMHaJPZvsJ-HmUmj1SeA",
+    "evidence_url": "https://www.youtube.com/channel/UCJ6nMHaJPZvsJ-HmUmj1SeA"
+  },
+  {
+    "name": "A24",
+    "aliases": [
+      "a24"
+    ],
+    "hosts": [
+      "a24films.com"
+    ],
+    "youtube_handle": "A24",
+    "youtube_channel_id": "UCuPivVjnfNo4mb3Oog_frZg",
+    "evidence_url": "https://a24films.com/"
+  },
+  {
+    "name": "NEON",
+    "aliases": [
+      "neon rated",
+      "neonrated",
+      "neon"
+    ],
+    "hosts": [
+      "neonrated.com",
+      "films.neonrated.com"
+    ],
+    "youtube_handle": "NEONRated",
+    "youtube_channel_id": "UCpy5dRhZd-JbZP4NsrnLt1w",
+    "evidence_url": "https://www.youtube.com/channel/UCpy5dRhZd-JbZP4NsrnLt1w"
+  },
+  {
+    "name": "Focus Features",
+    "aliases": [
+      "focus features"
+    ],
+    "hosts": [
+      "focusfeatures.com"
+    ],
+    "youtube_handle": "FocusFeatures",
+    "youtube_channel_id": "UCU4SM3j_9TNWaSu8KdGV50g",
+    "evidence_url": "https://www.focusfeatures.com/"
+  },
+  {
+    "name": "Searchlight Pictures",
+    "aliases": [
+      "searchlight pictures",
+      "fox searchlight"
+    ],
+    "hosts": [
+      "searchlightpictures.com"
+    ],
+    "youtube_handle": "SearchlightPictures",
+    "youtube_channel_id": "UCor9rW6PgxSQ9vUPWQdnaYQ",
+    "evidence_url": "https://www.searchlightpictures.com/"
+  },
+  {
+    "name": "Sony Pictures Classics",
+    "aliases": [
+      "sony pictures classics"
+    ],
+    "hosts": [
+      "sonyclassics.com"
+    ],
+    "youtube_handle": "SonyPicturesClassics",
+    "youtube_channel_id": "UCruD_lL-5fmllpKMSL-yCyQ",
+    "evidence_url": "https://www.sonyclassics.com/"
+  },
+  {
+    "name": "MUBI",
+    "aliases": [
+      "mubi"
+    ],
+    "hosts": [
+      "mubi.com"
+    ],
+    "youtube_handle": "mubi",
+    "youtube_channel_id": "UCb6-VM5UQ4Czj_d3m9EPGfg",
+    "evidence_url": "https://mubi.com/"
+  },
+  {
+    "name": "Bleecker Street",
+    "aliases": [
+      "bleecker street"
+    ],
+    "hosts": [
+      "bleeckerstreetmedia.com"
+    ],
+    "youtube_handle": "BleeckerStFilms",
+    "youtube_channel_id": "UCafnP6JPjVq8AahYaThUelg",
+    "evidence_url": "https://bleeckerstreetmedia.com/"
+  }
+]
