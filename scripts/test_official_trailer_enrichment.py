@@ -49,6 +49,42 @@ async def test_rights_holder_trailer_page() -> None:
     assert imitation.reason == "official_trailer_not_verified"
 
 
+async def test_prime_video_search_after_unverified_exclusive() -> None:
+    exclusive_id, official_id, unrelated_id = "BaRFGlaVsR8", "4nqSLB4iz8w", "aaaaaaaaaaa"
+    official_url = f"https://www.youtube.com/watch?v={official_id}"
+    article = build_article_transport(f'<iframe src="https://www.youtube.com/embed/{exclusive_id}"></iframe>')
+
+    def search(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/@PrimeVideo/search"
+        assert request.url.params["query"] == "voltron"
+        return httpx.Response(200, text="".join(
+            f'"videoRenderer":{{"videoId":"{video_id}"}}' for video_id in (unrelated_id, official_id)
+        ))
+
+    def oembed(request: httpx.Request) -> httpx.Response:
+        video_id = request.url.params["url"].split("v=")[1]
+        title, channel = {
+            exclusive_id: ("Voltron - Exclusive Trailer (2027)", "IGN"),
+            unrelated_id: ("Other Film - Official Teaser Trailer", "PrimeVideo"),
+            official_id: ("Voltron - Official Teaser Trailer | Prime Video", "PrimeVideo"),
+        }[video_id]
+        return httpx.Response(200, json={
+            "title": title, "author_name": channel,
+            "author_url": f"https://www.youtube.com/@{channel}",
+        })
+
+    result = await enrich_official_trailer(
+        source_url=ARTICLE_URL, source_title="Voltron: First Trailer for Amazon’s Sci-Fi Movie",
+        source_summary="Amazon released its first trailer.", resolver=fake_public_resolver,
+        article_transport=article, youtube_transport=httpx.MockTransport(oembed),
+        youtube_search_transport=httpx.MockTransport(search),
+    )
+    assert result.official_trailer_url == official_url
+    assert result.verification_reasons == (
+        "official_marker_not_confirmed", "youtube_trailer_project_not_confirmed", "verified_official_trailer",
+    )
+
+
 async def fake_public_resolver(
     hostname: str,
     port: int,
@@ -557,6 +593,7 @@ async def main() -> int:
     await test_article_download_failure()
     await test_missing_youtube_iframe()
     await test_rights_holder_trailer_page()
+    await test_prime_video_search_after_unverified_exclusive()
     await test_multiple_candidates()
     await test_oembed_failure_best_effort()
 

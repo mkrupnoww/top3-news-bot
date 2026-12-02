@@ -29,6 +29,7 @@ _OFFICIAL_MARKERS = (
 _OFFICIAL_CHANNEL_PATHS = frozenset({
     "/@starwars",
     "/channel/UCZGYJFUizSax-yElQaFDp5Q",
+    "/@primevideo",
 })
 
 
@@ -43,14 +44,21 @@ def _is_known_official_channel(author_url: str) -> bool:
     return (path.casefold() if path.startswith("/@") else path) in _OFFICIAL_CHANNEL_PATHS
 
 
-def _video_project_matches_source(video_title: str, source_text: str) -> bool:
-    project = re.split(r"\||\b(?:official|trailer|teaser|официаль\w*|трейлер|тизер)\b",
-                       video_title, maxsplit=1)[0]
+def matching_trailer_project(video_title: str, source_text: str) -> str | None:
+    """Возвращает название проекта из заголовка ролика, если оно есть в новости."""
+    video_title = _normalize_text(video_title)
+    if not _contains_any(video_title, _TRAILER_MARKERS):
+        return None
+    project = re.split(
+        r"\||\b(?:official|exclusive|trailer|teaser|официаль\w*|трейлер|тизер)\b",
+        video_title, maxsplit=1,
+    )[0]
     words = _WORD_PATTERN.findall(project)
     if not words:
-        return False
-    source_words = " ".join(_WORD_PATTERN.findall(source_text))
-    return f" {' '.join(words)} " in f" {source_words} "
+        return None
+    source_words = " ".join(_WORD_PATTERN.findall(source_text.casefold()))
+    project_name = " ".join(words)
+    return project_name if f" {project_name} " in f" {source_words} " else None
 
 _GENERIC_AUTHOR_TOKENS = {
     "official",
@@ -215,9 +223,10 @@ def verify_official_trailer(
             reason="youtube_title_is_not_trailer",
         )
 
-    if _video_project_matches_source(normalized_video_title, normalized_source_text) and (
-        rights_holder_page or _is_known_official_channel(metadata.author_url)
-    ):
+    official_source = rights_holder_page or _is_known_official_channel(metadata.author_url)
+    if official_source and not matching_trailer_project(normalized_video_title, normalized_source_text):
+        return OfficialTrailerVerification(False, None, "youtube_trailer_project_not_confirmed")
+    if official_source:
         return OfficialTrailerVerification(
             verified=True,
             official_trailer_url=metadata.canonical_url,

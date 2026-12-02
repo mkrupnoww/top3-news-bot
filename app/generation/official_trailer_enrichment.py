@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from collections.abc import Awaitable, Callable
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,9 +17,11 @@ from app.generation.openai_generator import (
     GenerationNewsItem,
 )
 from app.generation.official_trailer_verifier import (
+    matching_trailer_project,
     verify_official_trailer,
 )
 from app.generation.trailer_extractor import (
+    build_youtube_watch_url,
     extract_youtube_document_urls,
 )
 from app.generation.youtube_oembed import (
@@ -36,7 +39,34 @@ _TRAILER_MARKERS = (
 
 _RIGHTS_HOLDER_HOSTS = frozenset({
     "starwars.com", "www.starwars.com", "lucasfilm.com", "www.lucasfilm.com",
+    "press.amazonmgmstudios.com", "www.primevideo.com", "primevideo.com",
 })
+
+_VIDEO_RENDERER_ID = re.compile(r'"videoRenderer"\s*:\s*\{\s*"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"')
+_PRIME_VIDEO_CHANNEL_URLS = frozenset({
+    "https://www.youtube.com/@primevideo", "https://youtube.com/@primevideo",
+})
+
+
+async def _search_prime_video_trailers(
+    project: str, *, timeout: float, transport: httpx.AsyncBaseTransport | None,
+) -> tuple[str, ...]:
+    """Ищет несколько кандидатов внутри канала Prime Video, без общего поиска."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+            async with client.stream(
+                "GET", "https://www.youtube.com/@PrimeVideo/search", params={"query": project},
+            ) as response:
+                response.raise_for_status()
+                content = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=65536):
+                    content.extend(chunk)
+                    if len(content) >= 2_000_000:
+                        break
+    except httpx.HTTPError:
+        return ()
+    video_ids = tuple(dict.fromkeys(_VIDEO_RENDERER_ID.findall(content.decode("utf-8", errors="replace"))))
+    return tuple(build_youtube_watch_url(video_id) for video_id in video_ids[:4])
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +197,7 @@ async def enrich_official_trailer(
     youtube_transport: (
         httpx.AsyncBaseTransport | None
     ) = None,
+    youtube_search_transport: httpx.AsyncBaseTransport | None = None,
 ) -> OfficialTrailerEnrichmentResult:
     """
     Ищет официальный трейлер внутри исходной статьи.
@@ -240,11 +271,7 @@ async def enrich_official_trailer(
         article.content
     )
 
-    youtube_candidate_urls = (
-        extract_youtube_document_urls(
-            html_content
-        )
-    )
+    youtube_candidate_urls = list(extract_youtube_document_urls(html_content))
 
     if not youtube_candidate_urls:
         return OfficialTrailerEnrichmentResult(
@@ -272,8 +299,12 @@ async def enrich_official_trailer(
         and final_url.netloc in _RIGHTS_HOLDER_HOSTS
         and any(marker in normalized_source_title.casefold() for marker in _TRAILER_MARKERS)
     )
+    source_text = f"{normalized_source_title} {normalized_source_summary}"
+    can_search_prime_video = bool(re.search(r"\b(?:amazon|prime\s+video)\b", source_text, re.I))
+    original_candidate_count = len(youtube_candidate_urls)
+    searched_prime_video = False
 
-    for video_url in youtube_candidate_urls:
+    for candidate_index, video_url in enumerate(youtube_candidate_urls):
         try:
             metadata = await fetch_youtube_oembed_metadata(
                 video_url,
@@ -292,17 +323,22 @@ async def enrich_official_trailer(
             metadata,
             source_title=normalized_source_title,
             source_summary=normalized_source_summary,
-            rights_holder_page=rights_holder_page,
+            rights_holder_page=rights_holder_page and candidate_index < original_candidate_count,
         )
 
         verification_reasons.append(
             verification.reason
         )
 
+        from_prime_search = candidate_index >= original_candidate_count
         if (
             verification.verified
             and verification.official_trailer_url
             is not None
+            and (
+                not from_prime_search
+                or metadata.author_url.casefold().rstrip("/") in _PRIME_VIDEO_CHANNEL_URLS
+            )
         ):
             return OfficialTrailerEnrichmentResult(
                 attempted=True,
@@ -313,7 +349,7 @@ async def enrich_official_trailer(
                 reason="verified_official_trailer",
                 article_final_url=article.final_url,
                 youtube_candidate_urls=(
-                    youtube_candidate_urls
+                    tuple(youtube_candidate_urls)
                 ),
                 checked_video_urls=tuple(
                     checked_video_urls
@@ -329,6 +365,15 @@ async def enrich_official_trailer(
                 ),
             )
 
+        if can_search_prime_video and not searched_prime_video:
+            project = matching_trailer_project(metadata.title, source_text)
+            if project:
+                searched_prime_video = True
+                alternatives = await _search_prime_video_trailers(
+                    project, timeout=youtube_timeout_seconds, transport=youtube_search_transport,
+                )
+                youtube_candidate_urls.extend(url for url in alternatives if url not in youtube_candidate_urls)
+
     if oembed_error_count == len(
         youtube_candidate_urls
     ):
@@ -343,7 +388,7 @@ async def enrich_official_trailer(
         reason=reason,
         article_final_url=article.final_url,
         youtube_candidate_urls=(
-            youtube_candidate_urls
+            tuple(youtube_candidate_urls)
         ),
         checked_video_urls=tuple(
             checked_video_urls
