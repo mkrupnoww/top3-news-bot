@@ -5,6 +5,7 @@ from typing import Any, Mapping
 import asyncpg
 
 from app.db.review_queue import (
+    PENDING_REVIEW_CHANGES,
     ReviewDraftPreview,
 )
 from app.db.users import BotUser
@@ -112,7 +113,7 @@ async def get_review_draft_by_id(
             "быть больше нуля."
         )
 
-    query = """
+    query = f"""
         SELECT
             b.batch_id,
             b.publication_date,
@@ -135,10 +136,7 @@ async def get_review_draft_by_id(
               FROM review_actions AS ra
               WHERE ra.generated_post_id =
                     p.generated_post_id
-                AND ra.reviewer_type = 'human'
-                AND ra.decision =
-                    'changes_required'
-                AND ra.requested_action IN ('regenerate_text','replace_news')
+                AND {PENDING_REVIEW_CHANGES}
           )
     """
 

@@ -15,7 +15,28 @@ ReviewDecision = Literal[
 ReviewRequestedAction = Literal[
     "replace_news",
     "regenerate_text",
+    "regenerate_image",
 ]
+
+# Перед завершением правки исходный черновик нельзя одобрить по старой картинке.
+PENDING_REVIEW_CHANGES = """
+    ra.reviewer_type = 'human' AND ra.decision = 'changes_required'
+    AND (
+        ra.requested_action IN ('regenerate_text', 'replace_news')
+        OR (
+            ra.requested_action = 'regenerate_image'
+            AND ra.review_details->>'source' = 'telegram_inline_keyboard'
+            AND ra.review_details->>'image_preflight_failed' IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM image_generation_requests AS ir
+                WHERE ir.review_action_id = ra.review_action_id
+                  AND ir.image_status IN ('completed', 'failed')
+            )
+        )
+    )
+"""
+REVIEW_IMAGE_TOKEN_LENGTH = 16
+STALE_REVIEW_MESSAGE = "Картинка черновика обновилась. Откройте свежий черновик через /review."
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +79,10 @@ def _normalize_changes_required_input(
 ]:
     """Проверяет параметры редакционной доработки."""
 
-    if requested_action not in {"regenerate_text", "replace_news"}:
+    if requested_action not in {"regenerate_text", "replace_news", "regenerate_image"}:
         raise ValueError(
             "Для changes_required требуется "
-            "requested_action='regenerate_text' или 'replace_news'."
+            "requested_action: regenerate_text, replace_news или regenerate_image."
         )
 
     if not isinstance(comment_text, str):
@@ -133,7 +154,7 @@ async def get_latest_review_draft(
     он ожидает отдельного revision-потока.
     """
 
-    query = """
+    query = f"""
         SELECT
             b.batch_id,
             b.publication_date,
@@ -155,10 +176,7 @@ async def get_latest_review_draft(
               FROM review_actions AS ra
               WHERE ra.generated_post_id =
                     p.generated_post_id
-                AND ra.reviewer_type = 'human'
-                AND ra.decision =
-                    'changes_required'
-                AND ra.requested_action IN ('regenerate_text', 'replace_news')
+                AND {PENDING_REVIEW_CHANGES}
           )
         ORDER BY
             b.publication_date DESC,
@@ -203,6 +221,7 @@ async def record_human_review_decision(
     ) = None,
     comment_text: str | None = None,
     issues: tuple[str, ...] = (),
+    expected_image_sha256: str | None = None,
 ) -> ReviewDecisionResult:
     """
     Фиксирует решение человека по черновику.
@@ -335,6 +354,7 @@ async def record_human_review_decision(
                     p.generated_post_id,
                     p.batch_id,
                     p.post_status,
+                    p.image_sha256,
                     b.metadata->>'editorial_replacement_pending' AS replacement_pending,
                     b.batch_status
                 FROM generated_posts AS p
@@ -355,6 +375,9 @@ async def record_human_review_decision(
                     f"generated_post_id="
                     f"{generated_post_id}"
                 )
+
+            if expected_image_sha256 is not None and record["image_sha256"] != expected_image_sha256:
+                raise ValueError(STALE_REVIEW_MESSAGE)
 
             if decision in {
                 "approve",
@@ -386,18 +409,16 @@ async def record_human_review_decision(
 
             existing_changes_required = (
                 await connection.fetchrow(
-                    """
+                    f"""
                     SELECT
                         review_action_id,
                         reviewer_telegram_user_id,
+                        requested_action,
                         comment_text,
                         issues::text AS issues_json
-                    FROM review_actions
+                    FROM review_actions AS ra
                     WHERE generated_post_id = $1
-                      AND reviewer_type = 'human'
-                      AND decision =
-                          'changes_required'
-                      AND requested_action IN ('regenerate_text', 'replace_news')
+                      AND {PENDING_REVIEW_CHANGES}
                     ORDER BY review_action_id DESC
                     LIMIT 1
                     """,
@@ -423,6 +444,7 @@ async def record_human_review_decision(
                             "reviewer_telegram_user_id"
                         ]
                         == reviewer_telegram_user_id
+                        and existing_changes_required["requested_action"] == normalized_requested_action
                         and existing_changes_required[
                             "comment_text"
                         ]

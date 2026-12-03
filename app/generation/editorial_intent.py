@@ -1,9 +1,37 @@
-"""Различаем замену инфоповода и правку формулировок без платного классификатора."""
+"""Различаем редакционные правки без платного классификатора."""
 import re
 
 
 class ReplacementPositionRequired(ValueError):
     pass
+
+
+_IMAGE = r"(?:картинк\w*|иллюстрац\w*|изображени\w*|коллаж\w*|фото\w*)"
+_EDIT = r"(?:перерису\w*|передел\w*|исправ\w*|замен\w*|поменя\w*|обнов\w*|добав\w*|убер\w*|измен\w*|поправ\w*)"
+_IMAGE_EDIT = re.compile(
+    rf"\b{_EDIT}\s+(?:(?:только|саму|старую|первую|вторую|третью)\s+)?{_IMAGE}\b"
+    rf"|\b(?:на|в)\s+(?:(?:первой|второй|третьей)\s+)?{_IMAGE}\b"
+    rf"|(?:^|[.!?\n]\s*){_IMAGE}\s*[:,—]"
+    rf"|\bперерису\w*\b"
+)
+_TEXT_EDIT = re.compile(
+    rf"\b{_EDIT}\s+(?:текст\w*|заголов\w*|формулиров\w*|опечат\w*|новост\w*|"
+    r"(?:перв\w*|втор\w*|трет\w*)\s+новост\w*)\b"
+    r"|\b(?:в\s+тексте|в\s+подписи)\b"
+)
+
+
+def image_revision_requested(comment: str) -> bool:
+    """Распознаёт замечание о визуале. Смешанные правки требуют двух шагов."""
+    text = comment.lower().replace("ё", "е")
+    if not _IMAGE_EDIT.search(text):
+        return False
+    if _TEXT_EDIT.search(text):
+        raise ValueError(
+            "В замечании есть правки текста и изображения. Отправьте их по очереди, "
+            "начиная с текста или замены новости."
+        )
+    return True
 
 
 def replacement_positions(comment: str) -> tuple[int, ...]:

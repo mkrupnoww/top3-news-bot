@@ -20,11 +20,14 @@ from app.bot.review_preview import (
     ReviewImageUnavailableError,
     send_review_draft_preview,
 )
-from app.generation.editorial_intent import replacement_positions, ReplacementPositionRequired
+from app.generation.editorial_image_revision import run_editorial_image_revision
+from app.generation.editorial_intent import image_revision_requested, replacement_positions
 from app.generation.editorial_replacement import run_editorial_replacement
 from app.config import get_settings
 from app.db.review_interactions import record_review_button_interaction
+from app.db.review_delivery import get_review_draft_by_id
 from app.db.review_queue import (
+    REVIEW_IMAGE_TOKEN_LENGTH,
     get_latest_review_draft,
     record_human_review_decision,
 )
@@ -60,28 +63,32 @@ class ReviewRevisionStates(StatesGroup):
 
 def build_review_keyboard(
     generated_post_id: int,
+    image_sha256: str | None = None,
 ) -> InlineKeyboardMarkup:
     """Создаёт кнопки ручного решения по черновику."""
 
+    target = str(generated_post_id)
+    if image_sha256 is not None:
+        target += f":{image_sha256[:REVIEW_IMAGE_TOKEN_LENGTH]}"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
                     text="✅ В тест",
                     callback_data=(
-                        f"review:approve:{generated_post_id}"
+                        f"review:approve:{target}"
                     ),
                 ),
                 InlineKeyboardButton(
                     text="✏️ Изменить",
                     callback_data=(
-                        f"review:change:{generated_post_id}"
+                        f"review:change:{target}"
                     ),
                 ),
                 InlineKeyboardButton(
                     text="❌ Отклонить",
                     callback_data=(
-                        f"review:reject:{generated_post_id}"
+                        f"review:reject:{target}"
                     ),
                 ),
             ]
@@ -380,7 +387,7 @@ async def handle_review(
             message,
             draft=draft,
             reply_markup=build_review_keyboard(
-                draft.generated_post_id
+                draft.generated_post_id, draft.image_sha256,
             ),
         )
 
@@ -437,14 +444,14 @@ async def handle_review_callback(
 
     parts = callback_data.split(":")
 
-    if len(parts) != 3:
+    if len(parts) not in {3, 4}:
         await callback.answer(
             "Некорректный формат команды.",
             show_alert=True,
         )
         return
 
-    _, action, generated_post_id_text = parts
+    _, action, generated_post_id_text, *token = parts
 
     if action not in {"approve", "change", "reject"}:
         await callback.answer(
@@ -482,9 +489,10 @@ async def handle_review_callback(
         return
 
     try:
-        await record_review_button_interaction(
+        image_sha256 = await record_review_button_interaction(
             db_pool, generated_post_id=generated_post_id,
             telegram_user_id=bot_user.telegram_user_id, action=action,
+            image_token=token[0] if token else None,
         )
     except (LookupError, ValueError, PermissionError) as error:
         await callback.answer(str(error), show_alert=True)
@@ -500,7 +508,7 @@ async def handle_review_callback(
             ReviewRevisionStates.waiting_for_comment
         )
         await state.update_data(
-            generated_post_id=generated_post_id
+            generated_post_id=generated_post_id, image_sha256=image_sha256,
         )
 
         await remove_callback_keyboard(callback)
@@ -514,11 +522,9 @@ async def handle_review_callback(
             (
                 "✏️ Напишите замечания к черновику "
                 "одним сообщением.\n\n"
-                "Можно перечислить несколько замечаний "
-                "с новой строки. Для замены инфоповода напишите, "
-                "например, «Замени третью новость». После отправки бот "
-                "сохранит changes_required и создаст "
-                "новую версию текста через OpenAI.\n\n"
+                "Для правки изображения напишите, например, «Переделай картинку: "
+                "в первом блоке покажи актёра крупнее». "
+                "Для замены инфоповода — «Замени третью новость».\n\n"
                 "Чтобы отменить ввод без изменений, "
                 "отправьте /cancel."
             ),
@@ -542,6 +548,7 @@ async def handle_review_callback(
                 bot_user.telegram_user_id
             ),
             decision=action,
+            expected_image_sha256=image_sha256,
         )
     except (
         LookupError,
@@ -715,10 +722,17 @@ async def handle_revision_comment(
         return
 
     try:
-        positions_to_replace = replacement_positions(comment_text)
-    except ReplacementPositionRequired as error:
+        revise_image = image_revision_requested(comment_text)
+        positions_to_replace = () if revise_image else replacement_positions(comment_text)
+    except ValueError as error:
         await message.answer(str(error))
         return
+
+    requested_action = "regenerate_text"
+    if revise_image:
+        requested_action = "regenerate_image"
+    elif positions_to_replace:
+        requested_action = "replace_news"
 
     issues = tuple(
         line.strip()
@@ -742,9 +756,10 @@ async def handle_revision_comment(
                     bot_user.telegram_user_id
                 ),
                 decision="changes_required",
-                requested_action="replace_news" if positions_to_replace else "regenerate_text",
+                requested_action=requested_action,
                 comment_text=comment_text,
                 issues=issues,
+                expected_image_sha256=state_data.get("image_sha256"),
             )
         )
     except (
@@ -797,6 +812,10 @@ async def handle_revision_comment(
             "определить Review action ID. "
             "Автоматическая доработка не запущена."
         )
+        return
+
+    if revise_image:
+        await handle_image_revision(message, db_pool, state, generated_post_id, review_action_id)
         return
 
     await message.answer(
@@ -906,6 +925,50 @@ async def handle_revision_comment(
         revision_result.generation_revision_id,
         revision_result.model_called,
     )
+
+
+async def handle_image_revision(
+    message: Message,
+    db_pool: asyncpg.Pool,
+    state: FSMContext,
+    generated_post_id: int,
+    review_action_id: int,
+) -> None:
+    try:
+        await message.answer("Замечания сохранены. Переделываю иллюстрацию. Текст сохраняю.")
+    except Exception:
+        logger.warning("Не удалось отправить статус правки изображения", exc_info=True)
+
+    try:
+        result = await run_editorial_image_revision(
+            db_pool, review_action_id=review_action_id, settings=get_settings(),
+        )
+    except Exception:
+        logger.exception("Image revision failed: review_action_id=%s", review_action_id)
+        await state.clear()
+        await message.answer("Не удалось обновить иллюстрацию. Откройте черновик через /review.")
+        return
+
+    if result is None or result.image_status == "reserved":
+        await message.answer("Запрос на правку изображения уже обрабатывается.")
+        return
+
+    await state.clear()
+    if not result.completed:
+        await message.answer("Иллюстрация не обновилась. Откройте черновик через /review.")
+        return
+
+    try:
+        draft = await get_review_draft_by_id(db_pool, generated_post_id=generated_post_id)
+        if draft is None:
+            raise LookupError("Обновлённый черновик больше не ожидает проверки")
+        await send_review_draft_preview(
+            message, draft=draft,
+            reply_markup=build_review_keyboard(draft.generated_post_id, draft.image_sha256),
+        )
+    except Exception:
+        logger.exception("Image revision preview failed: review_action_id=%s", review_action_id)
+        await message.answer("Иллюстрация обновлена. Откройте черновик через /review.")
 
 
 @router.callback_query(F.data.startswith("publish:"))
