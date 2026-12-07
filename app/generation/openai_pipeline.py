@@ -29,6 +29,7 @@ from app.db.generation_selection import (
 from app.generation.openai_generator import (
     GenerationModelRequest,
     GenerationModelResponse,
+    GenerationPayloadError,
     GenerationNewsItem,
     OpenAIGeneratedPostPayload,
     OpenAIPostGenerationResult,
@@ -188,6 +189,7 @@ def _combine_generation_results(
         OpenAIGeneratedPostPayload
         | None
     ) = None,
+    rejected_response: GenerationModelResponse | None = None,
 ) -> OpenAIPostGenerationResult:
     """
     Объединяет несколько проходов генерации
@@ -255,8 +257,11 @@ def _combine_generation_results(
     web_search_call_count = 0
     web_source_urls: list[str] = []
 
-    for result in normalized_results:
-        response = result.model_response
+    responses = [result.model_response for result in normalized_results]
+    if rejected_response is not None:
+        responses.append(rejected_response)
+
+    for response in responses:
         usage = response.usage
         cost = response.cost_estimate
 
@@ -878,21 +883,20 @@ async def run_reserved_openai_generation(
             primary_generation
         )
 
-        self_review_generation = (
-            await generator
-            .generate_self_review_detailed(
+        rejected_response = None
+        try:
+            self_review_generation = await generator.generate_self_review_detailed(
                 generation_items,
-                source_post_text=(
-                    primary_generation
-                    .payload
-                    .post_text
-                ),
+                source_post_text=primary_generation.payload.post_text,
             )
-        )
-
-        _require_generation_telemetry(
-            self_review_generation
-        )
+        except GenerationPayloadError as error:
+            rejected_response = error.response
+            logger.warning(
+                "Discarded invalid OpenAI self-review; validating original draft: "
+                "batch_id=%s ranking_run_id=%s error=%s",
+                reservation.batch_id, ranking_run_id, error,
+            )
+            self_review_generation = primary_generation
 
         integrity_outcome = (
             await _run_integrity_repairs_if_needed(
@@ -907,17 +911,17 @@ async def run_reserved_openai_generation(
             )
         )
 
+        generations = integrity_outcome.model_generations
+        if self_review_generation is not primary_generation:
+            generations = (primary_generation, *generations)
         generation = (
             _combine_generation_results(
-                (
-                    primary_generation,
-                    *integrity_outcome
-                    .model_generations,
-                ),
+                generations,
                 final_payload=(
                     integrity_outcome
                     .final_payload
                 ),
+                rejected_response=rejected_response,
             )
         )
 

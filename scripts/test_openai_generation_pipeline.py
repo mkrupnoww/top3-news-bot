@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -1545,6 +1545,40 @@ async def test_successful_pipeline(
     )
 
 
+async def test_truncated_self_review(
+    pool: asyncpg.Pool,
+    *,
+    ranking_run_id: int,
+    telegram_chat_id: int,
+    publication_date: date,
+    test_model_names: set[str],
+) -> None:
+    class TruncatedSelfReviewClient(FakeStructuredGenerationClient):
+        async def create_response(self, request: GenerationModelRequest) -> GenerationModelResponse:
+            result = await super().create_response(request)
+            if request.stage == "self_review":
+                return replace(result, output_text='{"post_text":"незаконченный ответ')
+            return result
+
+    model_name = build_model_name(scenario="truncated-self-review")
+    test_model_names.add(model_name)
+    client = TruncatedSelfReviewClient()
+    result = await run_reserved_openai_generation(
+        pool, generator=OpenAITelegramPostGenerator(client=client, model_name=model_name),
+        trailer_enricher=FakeOfficialTrailerEnricher(), ranking_run_id=ranking_run_id,
+        publication_date=publication_date, telegram_chat_id=telegram_chat_id,
+    )
+
+    assert result.completed
+    assert [request.stage for request in client.requests] == ["primary", "self_review"]
+    row = await pool.fetchrow("SELECT post_text, generation_metadata FROM generated_posts WHERE generated_post_id=$1", result.generated_post_id)
+    assert row["post_text"] == json.loads(client.requests[1].input_text)["source_post_text"]
+    assert "незаконченный ответ" not in row["post_text"]
+    usage = decode_jsonb(row["generation_metadata"])["openai_usage"]
+    assert usage["total_tokens"] == 2 * build_telemetry(model_name=model_name).usage.total_tokens
+    print("Truncated self-review: original draft saved and both requests accounted for")
+
+
 async def test_failed_pipeline(
     pool: asyncpg.Pool,
     *,
@@ -2063,6 +2097,10 @@ async def main() -> int:
             test_model_names=(
                 test_model_names
             ),
+        )
+        await test_truncated_self_review(
+            pool, ranking_run_id=ranking_run_id, telegram_chat_id=settings.telegram_channel_id,
+            publication_date=publication_date + timedelta(days=2), test_model_names=test_model_names,
         )
     finally:
         try:

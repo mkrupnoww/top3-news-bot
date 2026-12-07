@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 import json
+import logging
 import re
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
@@ -33,8 +34,10 @@ from app.generation.post_contract import (
 )
 
 OPENAI_POST_GENERATOR_VERSION = (
-    "openai_telegram_post_generator_v10"
+    "openai_telegram_post_generator_v11"
 )
+
+logger = logging.getLogger(__name__)
 
 OPENAI_POST_PROMPT_VERSION = (
     "movie_news_telegram_post_prompt_v8"
@@ -96,6 +99,7 @@ class GenerationModelRequest:
     instructions: str
     input_text: str
     allow_web_search: bool = False
+    stage: str = "primary"
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +112,15 @@ class GenerationModelResponse:
     web_search_used: bool = False
     web_search_call_count: int = 0
     web_source_urls: tuple[str, ...] = ()
+    response_id: str | None = None
+
+
+class GenerationPayloadError(ValueError):
+    """Ответ завершился технически, но его текст нельзя использовать."""
+
+    def __init__(self, message: str, *, response: GenerationModelResponse | None = None):
+        super().__init__(message)
+        self.response = response
 
 
 @dataclass(frozen=True, slots=True)
@@ -1254,6 +1267,9 @@ def _build_input_text(
 
 def _parse_response(
     response_text: str,
+    *,
+    stage: str = "unknown",
+    model_response: GenerationModelResponse | None = None,
 ) -> OpenAIGeneratedPostPayload:
     """Проверяет структурированный ответ."""
 
@@ -1262,8 +1278,8 @@ def _parse_response(
     )
 
     if not normalized_response:
-        raise ValueError(
-            "Модель вернула пустой ответ."
+        raise GenerationPayloadError(
+            "Модель вернула пустой ответ.", response=model_response,
         )
 
     try:
@@ -1274,7 +1290,7 @@ def _parse_response(
             )
         )
     except ValidationError as error:
-        errors = error.errors()
+        errors = error.errors(include_input=False, include_context=False, include_url=False)
         if errors and all(
             item["loc"] == ("post_text",)
             and item["type"] == "string_too_long"
@@ -1301,10 +1317,14 @@ def _parse_response(
                 return OpenAIGeneratedPostPayload.model_validate(
                     compacted.model_dump()
                 )
-        raise ValueError(
-            "Ответ модели не соответствует "
-            "схеме Telegram-поста."
-        ) from error
+        logger.warning(
+            "OpenAI post validation failed: stage=%s response_id=%s chars=%d checks=%s",
+            stage, model_response.response_id if model_response else None, len(normalized_response),
+            [(item["loc"], item["type"]) for item in errors],
+        )
+        raise GenerationPayloadError(
+            "Ответ модели не соответствует схеме Telegram-поста.", response=model_response,
+        ) from None
 
 
 def _validate_response_items(
@@ -1764,6 +1784,7 @@ class OpenAITelegramPostGenerator:
         return GenerationModelRequest(
             model=self._metadata.model_name,
             instructions=instructions,
+            stage="revision",
             input_text=_build_revision_input_text(
                 items,
                 source_post_text=source_post_text,
@@ -1801,6 +1822,7 @@ class OpenAITelegramPostGenerator:
                 )
             ),
             allow_web_search=True,
+            stage="self_review",
         )
 
     async def generate_self_review_detailed(
@@ -1830,7 +1852,7 @@ class OpenAITelegramPostGenerator:
         )
 
         payload = _parse_response(
-            model_response.output_text
+            model_response.output_text, stage=request.stage, model_response=model_response,
         )
 
         _validate_response_items(
@@ -1905,7 +1927,7 @@ class OpenAITelegramPostGenerator:
         )
 
         payload = _parse_response(
-            model_response.output_text
+            model_response.output_text, stage=request.stage, model_response=model_response,
         )
 
         _validate_response_items(
@@ -1969,7 +1991,7 @@ class OpenAITelegramPostGenerator:
         )
 
         payload = _parse_response(
-            model_response.output_text
+            model_response.output_text, stage=request.stage, model_response=model_response,
         )
 
         _validate_response_items(

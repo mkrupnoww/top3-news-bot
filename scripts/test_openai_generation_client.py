@@ -1,6 +1,8 @@
 import asyncio
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 from app.generation.openai_client import (
     OPENAI_GENERATION_RESPONSE_SCHEMA,
@@ -9,6 +11,7 @@ from app.generation.openai_client import (
 )
 from app.generation.openai_generator import (
     GenerationModelRequest,
+    GenerationPayloadError,
 )
 
 from app.generation.post_contract import (
@@ -527,6 +530,33 @@ async def test_empty_output() -> None:
     )
 
 
+async def test_incomplete_response() -> None:
+    normal = await FakeResponsesResource(output_text='{"post_text":"truncated').create()
+    response = SimpleNamespace(
+        id="resp_test", status="incomplete", _request_id="req_test",
+        incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+        output_text=normal.output_text, usage=normal.usage,
+    )
+    sdk = SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(return_value=response)))
+    client = OpenAIResponsesGenerationClient(client=sdk)
+    try:
+        await client.create_response(build_request())
+    except GenerationPayloadError as error:
+        assert error.response is not None and error.response.response_id == "resp_test"
+        assert error.response.usage.total_tokens == 1600
+    else:
+        raise AssertionError("An incomplete response was treated as successful")
+
+    response.incomplete_details.reason = "content_filter"
+    try:
+        await client.create_response(build_request())
+    except ValueError as error:
+        assert not isinstance(error, GenerationPayloadError)
+        assert "content_filter" in str(error)
+    else:
+        raise AssertionError("A filtered response was treated as successful")
+
+
 async def test_missing_output_text() -> None:
     """Проверяет ответ без output_text."""
 
@@ -819,6 +849,7 @@ async def main() -> int:
     """Запускает тест адаптера генерации."""
 
     await test_successful_request()
+    await test_incomplete_response()
     await test_empty_output()
     await test_missing_output_text()
     await test_missing_usage()

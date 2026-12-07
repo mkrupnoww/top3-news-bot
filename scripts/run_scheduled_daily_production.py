@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+import logging
 
 from app.config import get_settings
 from app.db.pool import (
@@ -35,6 +36,7 @@ async def async_main() -> int:
     publication_date = as_of.date()
 
     settings = get_settings()
+    logging.basicConfig(level=settings.log_level)
 
     _progress(
         "Scheduled daily production started"

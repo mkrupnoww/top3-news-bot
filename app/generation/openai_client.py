@@ -1,8 +1,13 @@
+import logging
+from time import monotonic
 from typing import Any
+
+from openai import APIError
 
 from app.generation.openai_generator import (
     GenerationModelRequest,
     GenerationModelResponse,
+    GenerationPayloadError,
     StructuredGenerationClient,
 )
 from app.ranking.openai_client import (
@@ -13,6 +18,8 @@ from app.ranking.openai_usage import (
     extract_response_usage,
     get_model_pricing,
 )
+
+logger = logging.getLogger(__name__)
 
 from app.generation.post_contract import (
     MAXIMUM_BODY_LENGTH,
@@ -264,17 +271,43 @@ class OpenAIResponsesGenerationClient(
                 }
             )
 
-        response = (
-            await self._client.responses.create(
-                **request_kwargs
+        started = monotonic()
+        logger.info(
+            "OpenAI text request: stage=%s model=%s web_search=%s",
+            request.stage, normalized_model, request.allow_web_search,
+        )
+        try:
+            response = await self._client.responses.create(**request_kwargs)
+        except APIError as error:
+            logger.warning(
+                "OpenAI text request failed: stage=%s model=%s elapsed_s=%.2f error_type=%s "
+                "http_status=%s request_id=%s",
+                request.stage, normalized_model, monotonic() - started, type(error).__name__,
+                getattr(error, "status_code", None), getattr(error, "request_id", None),
             )
+            raise
+
+        status = getattr(response, "status", None)
+        reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+        response_id = getattr(response, "id", None)
+        raw_usage = getattr(response, "usage", None)
+        output_text = getattr(response, "output_text", None)
+        call_count, source_urls = _extract_web_search_telemetry(response)
+        log_response = logger.info if status in {None, "completed"} else logger.warning
+        log_response(
+            "OpenAI text response: stage=%s model=%s elapsed_s=%.2f status=%s incomplete_reason=%s "
+            "response_id=%s request_id=%s input_tokens=%s output_tokens=%s "
+            "reasoning_tokens=%s output_chars=%d web_search_calls=%d",
+            request.stage, normalized_model, monotonic() - started, status, reason,
+            response_id, getattr(response, "_request_id", None),
+            getattr(raw_usage, "input_tokens", None), getattr(raw_usage, "output_tokens", None),
+            getattr(getattr(raw_usage, "output_tokens_details", None), "reasoning_tokens", None),
+            len(output_text) if isinstance(output_text, str) else 0, call_count,
         )
 
-        output_text = getattr(
-            response,
-            "output_text",
-            None,
-        )
+        truncated = status == "incomplete" and reason == "max_output_tokens"
+        if status not in {None, "completed"} and not truncated:
+            raise ValueError(f"OpenAI text response incomplete: status={status}, reason={reason}.")
 
         if not isinstance(
             output_text,
@@ -289,41 +322,22 @@ class OpenAIResponsesGenerationClient(
             output_text.strip()
         )
 
-        if not normalized_output:
+        if not normalized_output and not truncated:
             raise ValueError(
                 "OpenAI Responses API вернул "
                 "пустой output_text."
             )
 
-        usage = extract_response_usage(
-            response
-        )
-
-        pricing = get_model_pricing(
-            normalized_model
-        )
-
-        cost_estimate = calculate_openai_cost(
-            usage,
-            pricing,
-        )
-
-        (
-            web_search_call_count,
-            web_source_urls,
-        ) = _extract_web_search_telemetry(
-            response
-        )
-
-        return GenerationModelResponse(
+        usage = extract_response_usage(response)
+        result = GenerationModelResponse(
             output_text=normalized_output,
             usage=usage,
-            cost_estimate=cost_estimate,
-            web_search_used=(
-                web_search_call_count > 0
-            ),
-            web_search_call_count=(
-                web_search_call_count
-            ),
-            web_source_urls=web_source_urls,
+            cost_estimate=calculate_openai_cost(usage, get_model_pricing(normalized_model)),
+            web_search_used=call_count > 0,
+            web_search_call_count=call_count,
+            web_source_urls=source_urls,
+            response_id=response_id,
         )
+        if truncated:
+            raise GenerationPayloadError("OpenAI text response reached max_output_tokens.", response=result)
+        return result
