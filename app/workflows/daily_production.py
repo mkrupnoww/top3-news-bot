@@ -22,10 +22,12 @@ from app.db.daily_workflow import (
     MAX_IMAGE_ATTEMPTS_PER_PROMPT_VERSION,
     DailyWorkflowImageModerationRetryNotAllowedError,
     DailyWorkflowRun,
+    DailyWorkflowSelectionTimeoutError,
     complete_daily_workflow,
     fail_daily_workflow,
     load_daily_workflow,
     mark_daily_workflow_stage,
+    reopen_daily_workflow_after_selection_timeout,
     reopen_daily_workflow_for_image_moderation_retry,
     require_daily_workflow_image_moderation_retry,
     reserve_daily_workflow,
@@ -964,28 +966,24 @@ async def _choose_workflow_replacement(
     if replacements_used >= MAX_TOP3_REPLACEMENTS:
         return None
 
-    used_combination_ids = (
-        await load_used_daily_workflow_combination_ids(
+    try:
+        used_combination_ids = await load_used_daily_workflow_combination_ids(
             pool,
-            daily_workflow_run_id=(
-                daily_workflow_run_id
-            ),
+            daily_workflow_run_id=daily_workflow_run_id,
         )
-    )
-
-    return (
-        await choose_next_generation_combination(
+        return await choose_next_generation_combination(
             pool,
             ranking_run_id=ranking_run_id,
-            current_news_ids=(
-                current_selection.news_ids
-            ),
-            excluded_combination_ids=(
-                used_combination_ids
-            ),
+            current_news_ids=current_selection.news_ids,
+            excluded_combination_ids=used_combination_ids,
             excluded_news_ids=excluded_news_ids,
         )
-    )
+    except TimeoutError as error:
+        raise DailyWorkflowSelectionTimeoutError(
+            "Таймаут БД при подборе запасной тройки: "
+            f"ranking_run_id={ranking_run_id}, combination_id={active_selection.combination_id}, "
+            f"selection_attempt_id={active_selection.selection_attempt_id}"
+        ) from error
 
 
 def _validate_review_delivery(
@@ -1196,6 +1194,24 @@ async def run_daily_production_workflow(
             _report_progress(progress,f'[ranking] resume saved background ranking_run_id={background_resume_id}')
 
         if workflow.failed:
+            selection_ranking_id = await reopen_daily_workflow_after_selection_timeout(
+                pool, daily_workflow_run_id=workflow.daily_workflow_run_id,
+            )
+            if selection_ranking_id is not None:
+                workflow = await load_daily_workflow(
+                    pool, daily_workflow_run_id=workflow.daily_workflow_run_id,
+                )
+                _report_progress(
+                    progress, f"[selection] resume after SQL timeout; ranking_run_id={selection_ranking_id}",
+                )
+
+        if workflow.failed:
+            if workflow.image_generation_id is None:
+                raise DailyProductionWorkflowTerminalError(
+                    "Daily workflow завершился ошибкой до резервирования изображения: "
+                    f"daily_workflow_run_id={workflow.daily_workflow_run_id}; "
+                    f"ranking_run_id={workflow.ranking_run_id}; batch_id={workflow.batch_id}"
+                )
             try:
                 workflow = (
                     await

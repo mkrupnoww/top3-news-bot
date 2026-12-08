@@ -14,6 +14,10 @@ class DailyWorkflowImageModerationRetryNotAllowedError(
     """Workflow не удовлетворяет строгим условиям image moderation retry."""
 
 
+class DailyWorkflowSelectionTimeoutError(TimeoutError):
+    """Запрос подбора замены истёк до резервирования генерации текста."""
+
+
 _RUNNING_STAGES = (
     "reserved",
     "ranking",
@@ -620,6 +624,49 @@ async def require_daily_workflow_image_moderation_retry(
                     normalized_prompt_version
                 ),
             )
+
+
+async def reopen_daily_workflow_after_selection_timeout(
+    pool: asyncpg.Pool,
+    *,
+    daily_workflow_run_id: int,
+) -> int | None:
+    """Под блокировкой daily workflow продолжает сохранённый подбор до платных этапов."""
+    async with pool.acquire() as connection:
+        return await connection.fetchval(
+            """
+            UPDATE daily_workflow_runs AS w
+            SET workflow_status = 'running', current_stage = 'generation',
+                error_type = NULL, error_message = NULL, finished_at = NULL
+            WHERE w.daily_workflow_run_id = $1
+              AND w.workflow_status = 'failed' AND w.current_stage = 'failed'
+              AND w.error_type = $2
+              AND w.batch_id IS NULL AND w.generated_post_id IS NULL AND w.image_generation_id IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM ranking_runs AS r
+                  WHERE r.ranking_run_id = w.ranking_run_id AND r.run_status = 'completed'
+              )
+              AND EXISTS (
+                  SELECT 1 FROM daily_workflow_selection_attempts AS s
+                  WHERE s.daily_workflow_run_id = w.daily_workflow_run_id
+                    AND s.ranking_run_id = w.ranking_run_id AND s.selection_status = 'active'
+                    AND s.batch_id IS NULL AND s.generated_post_id IS NULL AND s.image_generation_id IS NULL
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM publication_batches AS b
+                  WHERE b.ranking_run_id = w.ranking_run_id AND b.publication_date = w.publication_date
+                    AND b.target_telegram_chat_id = w.target_telegram_chat_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM daily_workflow_selection_attempts AS previous
+                        WHERE previous.daily_workflow_run_id = w.daily_workflow_run_id
+                          AND previous.batch_id = b.batch_id AND previous.selection_status <> 'active'
+                    )
+              )
+            RETURNING w.ranking_run_id
+            """,
+            _positive_integer(daily_workflow_run_id, field_name="daily_workflow_run_id"),
+            DailyWorkflowSelectionTimeoutError.__name__,
+        )
 
 
 async def reopen_daily_workflow_for_image_moderation_retry(

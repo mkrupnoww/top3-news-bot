@@ -9,6 +9,9 @@ from app.generation.openai_generator import (
 )
 
 
+REPLACEMENT_QUERY_TIMEOUT_SECONDS = 30
+
+
 @dataclass(frozen=True, slots=True)
 class GenerationTop3Selection:
     """Сохранённый TOP-3 завершённого ранжирования."""
@@ -1103,6 +1106,7 @@ async def choose_next_generation_combination(
             ORDER BY rc.combination_rank
             """,
             normalized_ranking_run_id,
+            timeout=REPLACEMENT_QUERY_TIMEOUT_SECONDS,
         )
 
         candidates: list[

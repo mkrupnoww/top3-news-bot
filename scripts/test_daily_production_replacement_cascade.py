@@ -1,8 +1,14 @@
 import asyncio
+from unittest.mock import patch
 
 import asyncpg
 
 from app.config import get_settings
+from app.db.daily_workflow import (
+    DailyWorkflowSelectionTimeoutError,
+    fail_daily_workflow,
+    reopen_daily_workflow_after_selection_timeout,
+)
 from app.db.daily_workflow_replacement import (
     replace_daily_workflow_after_image_moderation,
 )
@@ -600,6 +606,50 @@ async def main() -> int:
                 print(
                     "Restart-safe selection history: OK"
                 )
+
+                await fail_daily_workflow(
+                    pool, daily_workflow_run_id=workflow_id,
+                    error_type="ValueError", error_message="unrelated failure",
+                )
+                assert await reopen_daily_workflow_after_selection_timeout(
+                    pool, daily_workflow_run_id=workflow_id,
+                ) is None
+                await connection.execute("""
+                    UPDATE daily_workflow_runs
+                    SET workflow_status='running', current_stage='generation',
+                        error_type=NULL, error_message=NULL, finished_at=NULL
+                    WHERE daily_workflow_run_id=$1
+                    """, workflow_id)
+
+                with patch(
+                    "app.workflows.daily_production.choose_next_generation_combination",
+                    side_effect=TimeoutError,
+                ):
+                    try:
+                        await _choose_workflow_replacement(
+                            pool, daily_workflow_run_id=workflow_id, ranking_run_id=RANKING_RUN_ID,
+                            active_selection=active_replacement, current_selection=replacement_selection,
+                        )
+                    except DailyWorkflowSelectionTimeoutError as error:
+                        await fail_daily_workflow(
+                            pool, daily_workflow_run_id=workflow_id,
+                            error_type=type(error).__name__, error_message=str(error),
+                        )
+                    else:
+                        raise AssertionError("SQL timeout must identify the failed selection step")
+
+                assert await reopen_daily_workflow_after_selection_timeout(
+                    pool, daily_workflow_run_id=workflow_id,
+                ) == RANKING_RUN_ID
+                resumed_attempt, resumed_selection = await _resolve_active_selection(
+                    pool, daily_workflow_run_id=workflow_id, ranking_run_id=RANKING_RUN_ID,
+                )
+                assert resumed_attempt.selection_attempt_id == active_replacement.selection_attempt_id
+                assert resumed_selection.news_ids == replacement_selection.news_ids
+                assert await reopen_daily_workflow_after_selection_timeout(
+                    pool, daily_workflow_run_id=workflow_id,
+                ) is None
+                print("Selection SQL timeout recovery preserves ranking and active attempt: OK")
 
             finally:
                 await transaction.rollback()
