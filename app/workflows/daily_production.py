@@ -1080,6 +1080,7 @@ async def run_daily_production_workflow(
     as_of: datetime,
     candidate_limit: int = 500,
     progress: ProgressReporter | None = None,
+    automatic_ranking_recovery: bool = False,
 ) -> DailyProductionResult:
     """
     Выполняет production pipeline до Telegram review.
@@ -1308,6 +1309,9 @@ async def run_daily_production_workflow(
                     ranking_settings
                 )
             )
+
+            if automatic_ranking_recovery:
+                ranking_runtime.responses_client.enable_scheduled_recovery()
 
             ranking_identity = (
                 _ranking_recovery_identity(

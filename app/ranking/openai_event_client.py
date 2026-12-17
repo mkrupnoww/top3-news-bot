@@ -252,6 +252,9 @@ class OpenAIResponsesEventRankingClient(
 
         self._client = client
 
+    def enable_scheduled_recovery(self) -> None:
+        self._client.responses.scheduled_recovery = True
+
     def resume_saved_response_only(self) -> None:
         from app.ranking.background_response import BackgroundRankingResponses
         resource = self._client.responses

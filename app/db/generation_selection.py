@@ -9,7 +9,7 @@ from app.generation.openai_generator import (
 )
 
 
-REPLACEMENT_QUERY_TIMEOUT_SECONDS = 30
+REPLACEMENT_QUERY_TIMEOUT_SECONDS = 90
 
 
 @dataclass(frozen=True, slots=True)
@@ -1085,21 +1085,20 @@ async def choose_next_generation_combination(
 
         rows = await connection.fetch(
             """
-            SELECT
-                rc.combination_id,
-                rc.combination_rank,
-                ARRAY_AGG(
-                    ns.news_id
-                    ORDER BY rci.position
-                ) AS news_ids
-            FROM ranking_combinations AS rc
-            JOIN ranking_combination_items AS rci
-              ON rci.combination_id = rc.combination_id
-             AND rci.ranking_run_id = rc.ranking_run_id
-            JOIN news_scores AS ns
-              ON ns.score_id = rci.score_id
-             AND ns.ranking_run_id = rci.ranking_run_id
-            WHERE rc.ranking_run_id = $1
+            WITH items AS MATERIALIZED (
+                SELECT combination_id, score_id, position
+                FROM ranking_combination_items WHERE ranking_run_id = $1
+            ), scores AS MATERIALIZED (
+                SELECT score_id, news_id FROM news_scores WHERE ranking_run_id = $1
+            ), combinations AS MATERIALIZED (
+                SELECT combination_id, combination_rank
+                FROM ranking_combinations WHERE ranking_run_id = $1
+            )
+            SELECT rc.combination_id, rc.combination_rank,
+                   ARRAY_AGG(ns.news_id ORDER BY rci.position) AS news_ids
+            FROM combinations rc
+            JOIN items rci USING (combination_id)
+            JOIN scores ns USING (score_id)
             GROUP BY
                 rc.combination_id,
                 rc.combination_rank

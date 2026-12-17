@@ -78,6 +78,7 @@ async def async_main() -> int:
                     CANDIDATE_LIMIT
                 ),
                 progress=_progress,
+                automatic_ranking_recovery=True,
             )
         )
     finally:
