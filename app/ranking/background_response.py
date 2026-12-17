@@ -158,7 +158,9 @@ class BackgroundRankingResponses:
                 try:
                     response = await self.resource.retrieve(state['response_id'], timeout=30)
                 except (APIConnectionError, APIStatusError) as error:
-                    if isinstance(error, APIStatusError) and error.status_code not in (408, 429) and error.status_code < 500:
+                    # A stored stream can be invisible until the final event.
+                    transient = (408, 429, 404) if state.get('transport') == 'stream' else (408, 429)
+                    if isinstance(error, APIStatusError) and error.status_code not in transient and error.status_code < 500:
                         raise
                     state.update(last_read_error=type(error).__name__)
                     save(state)

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+import logging
+import time
 
 import asyncpg
 
@@ -1083,6 +1085,11 @@ async def choose_next_generation_combination(
                 f"{run_record['run_status']}"
             )
 
+        started = time.monotonic()
+        logger = logging.getLogger(__name__)
+        logger.info("Replacement query ranking=%s backend=%s timeout=%ss",
+                    normalized_ranking_run_id, connection.get_server_pid(),
+                    REPLACEMENT_QUERY_TIMEOUT_SECONDS)
         rows = await connection.fetch(
             """
             WITH items AS MATERIALIZED (
@@ -1107,6 +1114,8 @@ async def choose_next_generation_combination(
             normalized_ranking_run_id,
             timeout=REPLACEMENT_QUERY_TIMEOUT_SECONDS,
         )
+        logger.info("Replacement query ranking=%s rows=%s elapsed=%.3fs",
+                    normalized_ranking_run_id, len(rows), time.monotonic() - started)
 
         candidates: list[
             tuple[
