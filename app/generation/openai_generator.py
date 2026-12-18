@@ -34,13 +34,13 @@ from app.generation.post_contract import (
 )
 
 OPENAI_POST_GENERATOR_VERSION = (
-    "openai_telegram_post_generator_v11"
+    "openai_telegram_post_generator_v12"
 )
 
 logger = logging.getLogger(__name__)
 
 OPENAI_POST_PROMPT_VERSION = (
-    "movie_news_telegram_post_prompt_v8"
+    "movie_news_telegram_post_prompt_v9"
 )
 
 OPENAI_POST_REVISION_PROMPT_VERSION = (
@@ -61,6 +61,8 @@ POST_FOOTER_SEPARATOR = "……………"
 POST_SUBSCRIPTION_LINE = (
     "Подписаться на VIP канал - @kkm_vip_bot"
 )
+
+POST_AUTOMATION_LINE = "Автоматизация >> bpflowai.com"
 
 POST_POSITION_MARKERS = (
     "1️⃣",
@@ -419,7 +421,7 @@ SYSTEM_INSTRUCTIONS = """
 31. Целевой объём итогового post_text —
     __TARGET_POST_LENGTH_MIN__–__TARGET_POST_LENGTH_MAX__
     символов с пробелами, включая заголовок выпуска,
-    разделители, номера новостей и строку подписки,
+    разделители, номера новостей, строки подписки и автоматизации,
     которые добавит Python-код. Подтверждённые строки
     официальных трейлеров тоже входят в этот общий объём.
     Не вычитай из целевого диапазона ещё 120 символов:
@@ -458,8 +460,8 @@ Python-кодом из headline и body.
 - заголовок всего выпуска;
 - строку из подчёркиваний;
 - номера 1️⃣, 2️⃣ и 3️⃣;
-- нижний разделитель;
-- строку подписки.
+- нижние разделители;
+- строки подписки и автоматизации.
 
 Python самостоятельно добавит эти элементы по
 неизменяемому шаблону:
@@ -475,6 +477,8 @@ _______________
 
 ……………
 Подписаться на VIP канал - @kkm_vip_bot
+……………
+Автоматизация >> bpflowai.com
 
 Поле post_text также обязательно верни в JSON.
 Оно является черновиком модели.
@@ -1409,6 +1413,7 @@ def _validate_generated_headline(
         POST_TOP_SEPARATOR,
         POST_FOOTER_SEPARATOR,
         POST_SUBSCRIPTION_LINE,
+        POST_AUTOMATION_LINE,
         *POST_POSITION_MARKERS,
     )
 
@@ -1447,6 +1452,7 @@ def _validate_generated_body(
         POST_TOP_SEPARATOR,
         POST_FOOTER_SEPARATOR,
         POST_SUBSCRIPTION_LINE,
+        POST_AUTOMATION_LINE,
         *POST_POSITION_MARKERS,
     )
 
@@ -1682,7 +1688,9 @@ def build_top3_post_text(
         + "\n\n".join(news_sections)
         + "\n\n"
         + f"{POST_FOOTER_SEPARATOR}\n"
-        + POST_SUBSCRIPTION_LINE
+        + f"{POST_SUBSCRIPTION_LINE}\n"
+        + f"{POST_FOOTER_SEPARATOR}\n"
+        + POST_AUTOMATION_LINE
     )
 
     if len(post_text) > MAXIMUM_POST_LENGTH:

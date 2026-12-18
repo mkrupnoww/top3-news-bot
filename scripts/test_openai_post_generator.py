@@ -272,7 +272,9 @@ def build_expected_post_text() -> str:
         "коммуникации и маркетинг.\n\n"
         "……………\n"
         "Подписаться на VIP канал - "
-        "@kkm_vip_bot"
+        "@kkm_vip_bot\n"
+        "……………\n"
+        "Автоматизация >> bpflowai.com"
     )
 
 
@@ -376,11 +378,11 @@ def test_metadata_and_request() -> None:
     )
 
     assert OPENAI_POST_GENERATOR_VERSION == (
-        "openai_telegram_post_generator_v11"
+        "openai_telegram_post_generator_v12"
     )
 
     assert OPENAI_POST_PROMPT_VERSION == (
-        "movie_news_telegram_post_prompt_v8"
+        "movie_news_telegram_post_prompt_v9"
     )
 
     assert OPENAI_POST_REVISION_PROMPT_VERSION == (
@@ -428,7 +430,7 @@ def test_metadata_and_request() -> None:
     )
 
     assert (
-        POST_SUBSCRIPTION_LINE
+        POST_SUBSCRIPTION_LINE + "\n……………\nАвтоматизация >> bpflowai.com"
         in request.instructions
     )
 
@@ -576,7 +578,9 @@ def test_canonical_builder() -> None:
         POST_FOOTER_SEPARATOR
         + "\n"
         + POST_SUBSCRIPTION_LINE
+        + "\n……………\nАвтоматизация >> bpflowai.com"
     )
+    assert post_text.count("bpflowai.com") == 1
 
     assert post_text.count("1️⃣") == 1
     assert post_text.count("2️⃣") == 1
