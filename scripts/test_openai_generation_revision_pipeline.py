@@ -1,4 +1,5 @@
 import asyncio
+from tempfile import gettempdir
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -85,7 +86,7 @@ REVISION_ISSUES = (
 )
 
 TEST_IMAGE_PATH = (
-    "/tmp/top3-news-test-revision-pipeline-image.png"
+    f"{gettempdir()}/top3-news-test-revision-pipeline-image.png"
 )
 
 TEST_IMAGE_SHA256 = sha256(

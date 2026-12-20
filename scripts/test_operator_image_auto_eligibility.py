@@ -18,7 +18,7 @@ class TxPool:
 async def main():
     settings=get_settings()
     if settings.app_env!='testing' or settings.db_port!=55432 or settings.db_name!='top3_image_retry_test':
-        raise RuntimeError('Только isolated cloud-001:55432/top3_image_retry_test')
+        raise RuntimeError('Только изолированная БД на порту 55432: top3_image_retry_test')
     pool=await create_database_pool(settings)
     async with pool.acquire() as c:
         for case,expected in [('complete',True),('pending',False),('in_progress',False),('wrong_hash',False),('button',False)]:

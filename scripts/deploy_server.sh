@@ -2,7 +2,7 @@
 
 set -Eeuo pipefail
 
-PROJECT_DIR="/opt/top3-news-bot"
+PROJECT_DIR="$(cd -- "${TOP3_PROJECT_DIR:-$(dirname -- "${BASH_SOURCE[0]}")/..}" && pwd -P)"
 BRANCH="main"
 
 BOT_SERVICE_NAME="top3-news-bot.service"
@@ -27,7 +27,7 @@ UNIT_NAMES=(
 )
 
 SYSTEMD_SOURCE_DIR="${PROJECT_DIR}/config/systemd"
-SYSTEMD_TARGET_DIR="/etc/systemd/system"
+SYSTEMD_TARGET_DIR="$(systemd-path system-configuration)/systemd/system"
 
 log() {
     printf '[deploy] %s\n' "$*"
@@ -73,13 +73,6 @@ fi
 [[ -f "uv.lock" ]] \
     || fail "uv.lock file is missing"
 
-for unit_name in "${UNIT_NAMES[@]}"; do
-    unit_source="${SYSTEMD_SOURCE_DIR}/${unit_name}"
-
-    [[ -f "${unit_source}" ]] \
-        || fail "systemd unit file is missing: ${unit_source}"
-done
-
 command -v uv >/dev/null 2>&1 \
     || fail "uv command is not available"
 
@@ -103,10 +96,20 @@ uv sync --frozen --no-dev
 log "Checking Python syntax"
 .venv/bin/python -m compileall -q app scripts
 
+rendered="$(mktemp -d)"
+trap 'rm -rf -- "$rendered"' EXIT
+.venv/bin/python scripts/render_systemd.py "$PROJECT_DIR" "$rendered"
+for unit_name in "${UNIT_NAMES[@]}"; do
+    if [[ "$unit_name" == *.timer ]]; then
+        cp -- "$SYSTEMD_SOURCE_DIR/$unit_name" "$rendered/"
+    fi
+    [[ -s "$rendered/$unit_name" ]] || fail "Missing systemd unit: $unit_name"
+done
+
 systemd_changed=false
 
 for unit_name in "${UNIT_NAMES[@]}"; do
-    unit_source="${SYSTEMD_SOURCE_DIR}/${unit_name}"
+    unit_source="${rendered}/${unit_name}"
     unit_target="${SYSTEMD_TARGET_DIR}/${unit_name}"
 
     if [[ ! -f "${unit_target}" ]] \

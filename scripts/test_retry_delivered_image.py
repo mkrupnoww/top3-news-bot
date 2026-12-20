@@ -1,4 +1,4 @@
-"""Image-only retry: реальные reservations/PNG и fake Image API/Telegram, только cloud-001 clone."""
+"""Image-only retry: реальные reservations/PNG и fake Image API/Telegram, только изолированная копия БД."""
 import asyncio
 from dataclasses import asdict
 from decimal import Decimal
@@ -51,7 +51,7 @@ class FakeClient:
 async def main():
     settings=get_settings()
     if settings.app_env!='testing' or settings.db_port!=55432 or settings.db_name!='top3_image_retry_test':
-        raise RuntimeError('Только отдельная БД cloud-001:55432/top3_image_retry_test')
+        raise RuntimeError('Только отдельная БД на порту 55432: top3_image_retry_test')
     pool=await create_database_pool(settings)
     old=dict(await pool.fetchrow('SELECT * FROM generated_posts WHERE generated_post_id=180'))
     async def reset():

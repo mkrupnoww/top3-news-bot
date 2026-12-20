@@ -1,4 +1,4 @@
-"""Интеграция на read-only snapshot production в отдельной БД cloud-001.
+"""Интеграция на read-only snapshot production в отдельной БД.
 Ни Telegram, ни OpenAI не вызываются; настоящие text/image reservations сохраняются.
 """
 import asyncio
@@ -45,7 +45,7 @@ class FakeSDK:
 async def main():
     settings = get_settings()
     if settings.app_env!='testing' or settings.db_port!=55432 or settings.db_name!='top3_history_test':
-        raise RuntimeError('Только изолированная top3_history_test на cloud-001:55432')
+        raise RuntimeError('Только изолированная top3_history_test на тестовом порту 55432')
     pool = await create_database_pool(settings)
     reviewer = await pool.fetchval("SELECT telegram_user_id FROM bot_users WHERE user_role='admin' AND is_active ORDER BY telegram_user_id LIMIT 1")
     assert reviewer

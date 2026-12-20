@@ -1,4 +1,4 @@
-"""Реальный PostgreSQL + fake Telegram. Запуск ТОЛЬКО в изолированной БД cloud-001."""
+"""Реальный PostgreSQL + fake Telegram. Запуск ТОЛЬКО в изолированной БД."""
 import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256

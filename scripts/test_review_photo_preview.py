@@ -1,6 +1,6 @@
 from datetime import date
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 from PIL import Image
 
@@ -174,7 +174,7 @@ def main() -> int:
     try:
         prepare_review_photo(
             build_test_draft(
-                image_path="/tmp/not-used.png",
+                image_path=f"{gettempdir()}/not-used.png",
                 image_sha256=TEST_SHA256,
                 post_text=(
                     "X"

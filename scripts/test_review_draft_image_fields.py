@@ -1,4 +1,5 @@
 import asyncio
+from tempfile import gettempdir
 from datetime import UTC, datetime
 import hashlib
 
@@ -16,7 +17,7 @@ from app.db.review_queue import (
 
 
 TEST_IMAGE_PATH = (
-    "/tmp/top3-news-review-image-test.png"
+    f"{gettempdir()}/top3-news-review-image-test.png"
 )
 
 TEST_IMAGE_SHA256 = hashlib.sha256(

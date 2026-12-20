@@ -1,4 +1,5 @@
 import asyncio
+from tempfile import gettempdir
 from datetime import date, timedelta
 from hashlib import sha256
 import json
@@ -68,7 +69,7 @@ REVISION_ISSUES = (
 )
 
 TEST_IMAGE_PATH = (
-    "/tmp/top3-news-test-revision-image.png"
+    f"{gettempdir()}/top3-news-test-revision-image.png"
 )
 
 TEST_IMAGE_SHA256 = sha256(

@@ -179,7 +179,7 @@ def build_request_key(
         1,
     ),
     telegram_chat_id: int = (
-        -1001224825458
+        -1009000000001
     ),
     metadata: (
         OpenAIPostGeneratorMetadata
@@ -247,8 +247,8 @@ def test_deterministic_key() -> None:
     )
 
     assert first_key.value == (
-        "bee6b1b04b86210390677b600c534dd0"
-        "cddf9a5cc31221b5212b092f112d28e4"
+        "3526d4b6dff8a845197d4bd29d88b2c6"
+        "704bfc269c89267cb93ce122c5d246e6"
     )
 
     print(
@@ -286,7 +286,7 @@ def test_canonical_payload() -> None:
 
     assert payload[
         "telegram_chat_id"
-    ] == -1001224825458
+    ] == -1009000000001
 
     assert payload[
         "top3_news_ids"
@@ -672,7 +672,7 @@ def test_invalid_chat_id_blocking() -> None:
 
     try:
         build_request_key(
-            telegram_chat_id=-1224825458
+            telegram_chat_id=-9000000001
         )
     except ValueError as error:
         assert (

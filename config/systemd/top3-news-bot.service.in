@@ -6,11 +6,11 @@ Requires=postgresql.service
 
 [Service]
 Type=simple
-User=michael
-Group=michael
-WorkingDirectory=/opt/top3-news-bot
+User=@SERVICE_USER@
+Group=@SERVICE_GROUP@
+WorkingDirectory=@PROJECT_DIR@
 
-ExecStart=/opt/top3-news-bot/.venv/bin/python -m app.bot.main
+ExecStart=@PROJECT_DIR@/.venv/bin/python -m app.bot.main
 
 Environment=PYTHONUNBUFFERED=1
 

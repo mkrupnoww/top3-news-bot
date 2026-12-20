@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Запуск на cloud-001 после проверки GitHub snapshot в изолированной БД.
+# Установка проверенной версии из GitHub.
 set -Eeuo pipefail
 EXPECTED_COMMIT="${1:?Передай проверенный полный commit SHA}"
-CHANNEL_CONFIG="${2:-/tmp/top3-auto-publish-channels.json}"
+CHANNEL_CONFIG="$(realpath -e -- "${2:?Передай путь к приватному JSON каналов}")"
 [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-cd /opt/top3-news-bot
+# A standalone rollout may be invoked from outside the checkout.
+PROJECT_DIR="${TOP3_PROJECT_DIR:-$(systemctl show top3-news-bot.service -p WorkingDirectory --value)}"
+[[ "$PROJECT_DIR" == /* && -f "$PROJECT_DIR/scripts/deploy_server.sh" ]]
+cd -- "$PROJECT_DIR"
 sudo -v
 [[ -z "$(git status --porcelain --untracked-files=no)" ]]
 [[ "$(systemctl show top3-news-daily.service -p ActiveState --value)" == inactive ]]
@@ -14,7 +17,7 @@ git fetch origin main
 [[ "$(git rev-parse origin/main)" == "$EXPECTED_COMMIT" ]]
 git merge-base --is-ancestor HEAD "$EXPECTED_COMMIT"
 umask 077
-BACKUP_DIR="$(mktemp -d /tmp/top3-auto-publication-rollout.XXXXXX)"
+BACKUP_DIR="$(mktemp -d -t top3-auto-publication-rollout.XXXXXX)"
 cp .env "$BACKUP_DIR/production.env"
 git rev-parse HEAD > "$BACKUP_DIR/previous-commit.txt"
 git show "$EXPECTED_COMMIT:migrations/020_daily_auto_publications.sql" > "$BACKUP_DIR/020.sql"

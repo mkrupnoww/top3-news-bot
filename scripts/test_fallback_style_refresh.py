@@ -16,7 +16,7 @@ from scripts.test_retry_delivered_image import FakeClient,FakeSDK,FakeBot
 async def main():
     settings=get_settings()
     if settings.app_env!='testing' or settings.db_port!=55432 or settings.db_name!='top3_style_test':
-        raise RuntimeError('Только изолированная cloud-001:55432/top3_style_test')
+        raise RuntimeError('Только изолированная БД на порту 55432: top3_style_test')
     pool=await create_database_pool(settings)
     before=await pool.fetchrow('SELECT * FROM generated_posts WHERE generated_post_id=181')
     assert before['image_prompt_version']=='movie_news_image_moderation_fallback_v9'

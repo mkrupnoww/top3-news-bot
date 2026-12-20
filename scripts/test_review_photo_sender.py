@@ -125,7 +125,7 @@ async def main() -> int:
 
         await send_review_draft_photo(
             bot,
-            chat_id=200214441,
+            chat_id=990000001,
             draft=draft,
             reply_markup=keyboard,
         )
@@ -135,7 +135,7 @@ async def main() -> int:
 
         assert (
             bot.last_call["chat_id"]
-            == 200214441
+            == 990000001
         )
 
         assert isinstance(
@@ -178,7 +178,7 @@ async def main() -> int:
         try:
             await send_review_draft_photo(
                 bot,
-                chat_id=200214441,
+                chat_id=990000001,
                 draft=missing_image_draft,
                 reply_markup=keyboard,
             )

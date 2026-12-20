@@ -517,14 +517,14 @@ top3-news-bot/
 │
 ├── config/
 │   └── systemd/
-│       ├── top3-news-bot.service
-│       ├── top3-news-collector.service
+│       ├── top3-news-bot.service.in
+│       ├── top3-news-collector.service.in
 │       ├── top3-news-collector.timer
-│       ├── top3-news-cleanup.service
+│       ├── top3-news-cleanup.service.in
 │       ├── top3-news-cleanup.timer
-│       ├── top3-news-daily.service
+│       ├── top3-news-daily.service.in
 │       ├── top3-news-daily.timer
-│       ├── top3-news-auto-publish.service
+│       ├── top3-news-auto-publish.service.in
 │       └── top3-news-auto-publish.timer
 │
 ├── data/
@@ -603,6 +603,15 @@ top3-news-bot/
 
 Изменения передаются через GitHub. Для развёртывания
 из ветки `main` используется [скрипт развёртывания](scripts/deploy_server.sh).
+
+Скрипт определяет каталог по расположению рабочей копии и подставляет
+его в шаблоны `*.service.in` при установке. По умолчанию службы используют
+пользователя и группу, запустивших скрипт. Запускайте его от обычной учётной
+записи с доступом к sudo. Для отдельной служебной учётной записи задайте
+`TOP3_SERVICE_USER` и `TOP3_SERVICE_GROUP` в окружении. Для запуска копии
+скрипта вне репозитория укажите каталог через `TOP3_PROJECT_DIR`.
+
+Порядок развёртывания
 
 * Проверяет, что в рабочей копии нет незакоммиченных изменений.
 * Обновляет рабочую копию до `origin/main` в режиме fast-forward.

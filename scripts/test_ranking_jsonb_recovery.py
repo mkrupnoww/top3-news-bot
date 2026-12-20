@@ -1,4 +1,4 @@
-"""Реальный PostgreSQL JSONB round trip и защищённый reopen на отдельной cloud-001 БД."""
+"""Реальный PostgreSQL JSONB round trip и защищённый reopen на отдельной тестовой БД."""
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -21,7 +21,7 @@ class TransactionPool:
 async def main():
     settings=get_settings()
     if settings.app_env!='testing' or settings.db_port!=55432 or settings.db_name!='top3_recovery_test':
-        raise RuntimeError('Только изолированная top3_recovery_test на cloud-001:55432')
+        raise RuntimeError('Только изолированная top3_recovery_test на тестовом порту 55432')
     pool=await create_database_pool(settings)
     async with pool.acquire() as connection:
         selection=replace(build_selection(),published_history=({'batch_id':7,'publication_date':'2026-08-01','published_text':'Сохранённый выпуск','items':[{'news_id':999,'position':1,'title':'История','summary':'Факты','source_url':'https://example.invalid/999'}]},))

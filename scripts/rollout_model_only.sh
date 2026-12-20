@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# cloud-002 -> GitHub -> cloud-001: код 3309878 с обновлёнными моделями.
+# Установка проверенной версии из GitHub.
 set -Eeuo pipefail
 
 EXPECTED_COMMIT="${1:?Передай проверенный полный commit SHA}"
 [[ "${EXPECTED_COMMIT}" =~ ^[0-9a-f]{40}$ ]]
-cd /opt/top3-news-bot
+# A standalone rollout may be invoked from outside the checkout.
+PROJECT_DIR="${TOP3_PROJECT_DIR:-$(systemctl show top3-news-bot.service -p WorkingDirectory --value)}"
+[[ "$PROJECT_DIR" == /* && -f "$PROJECT_DIR/scripts/deploy_server.sh" ]]
+cd -- "$PROJECT_DIR"
 
 if [[ -t 0 ]]; then
     sudo -v
@@ -33,7 +36,7 @@ uv --version
 uv sync --frozen --no-dev --dry-run
 
 umask 077
-BACKUP_DIR="$(mktemp -d /tmp/top3-model-only-rollout.XXXXXX)"
+BACKUP_DIR="$(mktemp -d -t top3-model-only-rollout.XXXXXX)"
 cp .env "${BACKUP_DIR}/production.env"
 git rev-parse HEAD > "${BACKUP_DIR}/previous-commit.txt"
 git show "${EXPECTED_COMMIT}:scripts/deploy_server.sh" > "${BACKUP_DIR}/deploy_server.sh"
@@ -60,7 +63,7 @@ print('Ranking/generation/image models updated; agent settings removed')
 PY
 
 # Не применяем и не откатываем миграции; история agent plans остаётся в БД.
-bash "${BACKUP_DIR}/deploy_server.sh"
+TOP3_PROJECT_DIR="$PWD" bash "${BACKUP_DIR}/deploy_server.sh"
 [[ "$(git rev-parse HEAD)" == "${EXPECTED_COMMIT}" ]]
 .venv/bin/python - <<'PY'
 from pathlib import Path
