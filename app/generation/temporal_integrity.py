@@ -14,7 +14,13 @@ _FUTURE = re.compile(
 _REPORTED = re.compile(r"(?:grossed|earned|delivered|powered to|climbed to|opened to|debuted to|"
                        r"launched to|collected|собрал[аи]?)\b.{0,65}?\$\s*\d", re.I)
 _DISCLAIMER = re.compile(r"(?:пока нельзя|невозможно|не могу) подтвердить.{0,70}?"
-                         r"(?:рассказал|заявил|сообщил)|(?:из будущего|будущей датой)", re.I)
+                         r"(?:рассказал|заявил|сообщил)|(?:статья|публикация|материал) (?:из будущего|датирован[ао]? будущей датой)", re.I)
+
+
+_CONFIRMED_CAST = re.compile(
+    r"\b(?:is set to (?:star|play|make (?:his|her|their) .{0,35}?(?:debut|film))|"
+    r"has been cast|will star|will play|joins the cast)\b", re.I)
+_SPECULATIVE_CAST = re.compile(r"\b(?:может (?:сыграть|сняться|получить роль)|возможно,? сыграет)\b", re.I)
 
 
 def stale_date(text: str, edition: date) -> bool:
@@ -40,6 +46,10 @@ def temporal_issues(payload, items) -> tuple[str, ...]:
             continue
         text = f'{news.headline} {news.body}'
         evidence = ' '.join(f'{a.title} {a.summary}' for a in (source, *source.related_articles))
+        if (_SPECULATIVE_CAST.search(news.headline)
+                and _CONFIRMED_CAST.search(f"{source.title} {source.summary}")):
+            issues.append(f'Новость {news.position}: источник подтверждает участие. '
+                          'Уточни статус по исходной публикации, не подменяй его предположением.')
         if (stale_date(text, source.publication_date)
                 or (_REPORTED.search(evidence) and _FUTURE.search(text))
                 or _DISCLAIMER.search(text)):

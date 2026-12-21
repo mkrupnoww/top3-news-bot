@@ -525,78 +525,21 @@ def test_changed_factual_content_changes_key() -> None:
     )
 
 
-def test_technical_news_fields_do_not_change_key() -> None:
-    """Технические поля не влияют на revision key."""
-
-    original_items = build_news_items()
-
-    original_key = build_request_key(
-        items=original_items
-    )
-
-    changed_items = (
-        replace(
-            original_items[0],
-            source_name="Another Source",
-            source_url=(
-                "https://example.org/changed/201"
-            ),
-            source_published_at=datetime(
-                2026,
-                8,
-                7,
-                12,
-                0,
-                tzinfo=timezone.utc,
-            ),
-            individual_score=Decimal(
-                "9.999999"
-            ),
-            selection_reason=(
-                "Изменённое техническое "
-                "объяснение выбора."
-            ),
-        ),
-        replace(
-            original_items[1],
-            source_name="Another Source 2",
-            individual_score=Decimal(
-                "1.000000"
-            ),
-            selection_reason=(
-                "Другое техническое объяснение."
-            ),
-        ),
-        replace(
-            original_items[2],
-            source_url=(
-                "https://example.org/changed/203"
-            ),
-            individual_score=Decimal(
-                "2.000000"
-            ),
-        ),
-    )
-
-    changed_key = build_request_key(
-        items=changed_items
-    )
-
-    assert (
-        changed_key.value
-        == original_key.value
-    )
-
-    assert (
-        changed_key.canonical_json
-        == original_key.canonical_json
-    )
-
-    print()
-    print(
-        "Technical revision news fields "
-        "do not change key: OK"
-    )
+def test_revision_context_changes_key() -> None:
+    """Изменение видимых модели данных меняет ключ, внутренний балл — нет."""
+    original = build_news_items()
+    key = build_request_key(items=original)
+    for changes in (
+        {"source_name": "Another Source"},
+        {"source_url": "https://example.org/changed/201"},
+        {"source_published_at": datetime(2026, 8, 7, 12, tzinfo=timezone.utc)},
+        {"selection_reason": "Другой подтверждённый факт события."},
+    ):
+        changed = (replace(original[0], **changes), *original[1:])
+        assert build_request_key(items=changed).value != key.value
+    rescored = (replace(original[0], individual_score=Decimal("9.999999")), *original[1:])
+    assert build_request_key(items=rescored).value == key.value
+    print("Revision evidence changes key, score alone does not: OK")
 
 
 def test_duplicate_news_ids_blocking() -> None:
@@ -772,7 +715,7 @@ def main() -> int:
     test_canonical_payload()
     test_changed_revision_parameters_change_key()
     test_changed_factual_content_changes_key()
-    test_technical_news_fields_do_not_change_key()
+    test_revision_context_changes_key()
     test_duplicate_news_ids_blocking()
     test_invalid_position_order_blocking()
     test_empty_issues_blocking()

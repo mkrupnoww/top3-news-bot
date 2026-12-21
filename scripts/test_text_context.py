@@ -39,6 +39,11 @@ async def main():
     good = _result(('Фильм собрал $975 млн за первый уикенд по всему миру.', *tail), token_base=12)
     bad = _result(('На 27 сентября 2026 года декабрьский старт ещё впереди.', *tail), token_base=20)
     denial = _result(('Сборы пока неизвестны.', *tail), token_base=13)
+    cast = replace(items[0], summary="The actor is set to make his first South Indian film.")
+    speculative = good.payload.items[0].model_copy(update={"headline": "Актёр может сыграть главную роль"})
+    assert temporal_issues(good.payload.model_copy(update={"items": [speculative, *good.payload.items[1:]]}),
+                           (cast, *items[1:]))
+    assert not stale_date("Герой из будущего едет на встречу 27 сентября 2027 года.", edition)
     assert temporal_issues(denial.payload, items)
     assert not temporal_issues(good.payload, items)
     result = await _run_integrity_repairs_if_needed(generator, items=items,
