@@ -17,6 +17,7 @@ from app.bot.review_delivery_service import (
     deliver_generated_post_to_reviewers,
 )
 from app.config import Settings
+from app.db.text_context import load_text_items
 from app.db.daily_workflow import (
     DAILY_WORKFLOW_VERSION,
     MAX_IMAGE_ATTEMPTS_PER_PROMPT_VERSION,
@@ -539,8 +540,8 @@ def _ranking_recovery_identity(
     }
 
 
-def _generation_request_key(
-    *,
+async def _generation_request_key(
+    pool, *,
     runtime: OpenAIGenerationRuntime,
     selection: GenerationTop3Selection,
     workflow: DailyWorkflowRun,
@@ -549,7 +550,8 @@ def _generation_request_key(
 
     model_request = (
         runtime.generator.build_request(
-            selection.items
+            await load_text_items(pool, ranking_run_id=selection.ranking_run_id,
+                                  publication_date=workflow.publication_date, items=selection.items)
         )
     )
 
@@ -1497,7 +1499,8 @@ async def run_daily_production_workflow(
                 )
 
                 generation_key = (
-                    _generation_request_key(
+                    await _generation_request_key(
+                        pool,
                         runtime=(
                             generation_runtime
                         ),

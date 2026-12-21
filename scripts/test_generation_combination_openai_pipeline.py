@@ -7,6 +7,7 @@ import json
 import asyncpg
 
 from app.config import get_settings
+from app.db.text_context import load_text_items
 from app.db.generation_selection import (
     load_generation_combination,
 )
@@ -499,7 +500,8 @@ async def main() -> int:
 
                 winner_model_request = (
                     generator.build_request(
-                        winner.selection.items
+                        await load_text_items(pool, ranking_run_id=RANKING_RUN_ID,
+                                              publication_date=TEST_PUBLICATION_DATE, items=winner.selection.items)
                     )
                 )
 

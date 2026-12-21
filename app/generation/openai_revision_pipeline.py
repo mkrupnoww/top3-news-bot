@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 import asyncpg
 
+from app.db.text_context import load_text_items
+from app.generation.temporal_integrity import temporal_issues
 from app.db.generation_revision_completion import (
     GenerationRevisionCompletionResult,
     complete_reserved_generation_revision,
@@ -250,9 +252,17 @@ async def run_reserved_openai_generation_revision(
         )
     )
 
+    async with pool.acquire() as connection:
+        edition = await connection.fetchval(
+            "SELECT publication_date FROM publication_batches WHERE batch_id=$1",
+            revision_selection.batch_id,
+        )
+    text_items = await load_text_items(pool, ranking_run_id=revision_selection.ranking_run_id,
+                                       publication_date=edition, items=revision_selection.items)
+
     model_request = (
         generator.build_revision_request(
-            revision_selection.items,
+            text_items,
             source_post_text=(
                 revision_selection
                 .source_post_text
@@ -297,7 +307,7 @@ async def run_reserved_openai_generation_revision(
             ),
             metadata=generator.metadata,
             model_request=model_request,
-            items=revision_selection.items,
+            items=text_items,
         )
     )
 
@@ -333,7 +343,7 @@ async def run_reserved_openai_generation_revision(
             ),
             metadata=generator.metadata,
             model_request=model_request,
-            items=revision_selection.items,
+            items=text_items,
         )
     )
 
@@ -356,7 +366,7 @@ async def run_reserved_openai_generation_revision(
         generation = (
             await generator
             .generate_prepared_revision_request(
-                revision_selection.items,
+                text_items,
                 model_request,
                 source_post_text=(
                     revision_selection
@@ -375,6 +385,9 @@ async def run_reserved_openai_generation_revision(
         _require_generation_telemetry(
             generation
         )
+
+        if problems := temporal_issues(generation.payload, text_items):
+            raise ValueError(" ".join(problems))
 
         completion = (
             await complete_reserved_generation_revision(

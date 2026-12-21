@@ -378,15 +378,15 @@ def test_metadata_and_request() -> None:
     )
 
     assert OPENAI_POST_GENERATOR_VERSION == (
-        "openai_telegram_post_generator_v12"
+        "openai_telegram_post_generator_v13"
     )
 
     assert OPENAI_POST_PROMPT_VERSION == (
-        "movie_news_telegram_post_prompt_v9"
+        "movie_news_telegram_post_prompt_v10"
     )
 
     assert OPENAI_POST_REVISION_PROMPT_VERSION == (
-        "movie_news_telegram_post_revision_prompt_v6"
+        "movie_news_telegram_post_revision_prompt_v7"
     )
 
     request = generator.build_request(
@@ -512,10 +512,12 @@ def test_metadata_and_request() -> None:
     ]
 
     expected_news_fields = {
+        "selection_reason", "related_articles",
         "position",
         "news_id",
         "title",
         "summary",
+        "source_name", "source_url", "source_published_at",
     }
 
     assert all(
@@ -986,6 +988,7 @@ def test_self_review_request_preparation() -> None:
     )
 
     expected_news_fields = {
+        "selection_reason", "related_articles",
         "position",
         "news_id",
         "title",
@@ -1487,10 +1490,12 @@ def test_revision_request_preparation() -> None:
     )
 
     expected_news_fields = {
+        "selection_reason", "related_articles",
         "position",
         "news_id",
         "title",
         "summary",
+        "source_name", "source_url", "source_published_at",
     }
 
     assert all(

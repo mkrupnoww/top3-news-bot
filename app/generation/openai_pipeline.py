@@ -12,6 +12,8 @@ import logging
 
 import asyncpg
 
+from app.db.text_context import load_text_items, save_text_stage
+from app.generation.temporal_integrity import temporal_issues
 from app.db.generation_completion import (
     GenerationCompletionResult,
     complete_reserved_generation,
@@ -468,11 +470,16 @@ async def _run_integrity_repairs_if_needed(
         initial_generation
     )
 
-    issues = (
-        validate_generated_post_integrity(
-            current_generation.payload
-        )
-    )
+    def check(payload):
+        return validate_generated_post_integrity(payload) + temporal_issues(payload, items)
+
+    issues = check(current_generation.payload)
+    if (temporal_issues(current_generation.payload, items) and primary_generation is not None
+            and not check(primary_generation.payload)):
+        logger.warning("Self-review contradicted source dates; using validated primary draft")
+        return IntegrityRepairOutcome(model_generations=tuple(generations),
+                                      final_payload=primary_generation.payload,
+                                      used_deterministic_fallback=True)
 
     revision_attempts_used = 0
 
@@ -486,6 +493,9 @@ async def _run_integrity_repairs_if_needed(
                 issues
             )
         )
+
+        if temporal_issues(current_generation.payload, items):
+            editorial_comment = "Исправь временные и фактические противоречия. " + " ".join(issues)
 
         revision_request = (
             generator.build_revision_request(
@@ -531,11 +541,7 @@ async def _run_integrity_repairs_if_needed(
             revised_generation
         )
 
-        issues = (
-            validate_generated_post_integrity(
-                current_generation.payload
-            )
-        )
+        issues = check(current_generation.payload)
 
         revision_attempts_used += 1
 
@@ -549,6 +555,9 @@ async def _run_integrity_repairs_if_needed(
             ),
             used_deterministic_fallback=False,
         )
+
+    if temporal_issues(current_generation.payload, items):
+        raise ValueError("Не удалось устранить противоречие с датой выпуска: " + " ".join(issues))
 
     deterministic_payload = (
         build_deterministic_integrity_fallback(
@@ -801,9 +810,9 @@ async def run_reserved_openai_generation(
             ranked_combination.selection
         )
 
-    model_request = generator.build_request(
-        selection.items
-    )
+    text_items = await load_text_items(pool, ranking_run_id=ranking_run_id,
+                                       publication_date=publication_date, items=selection.items)
+    model_request = generator.build_request(text_items)
 
     request_key = (
         create_generation_request_key(
@@ -853,7 +862,7 @@ async def run_reserved_openai_generation(
         if prepared_items is None:
             generation_items = (
                 await _enrich_generation_items(
-                    selection.items,
+                    text_items,
                     trailer_enricher=trailer_enricher,
                 )
             )
@@ -863,6 +872,12 @@ async def run_reserved_openai_generation(
                     selection,
                     prepared_items,
                 )
+            )
+
+            generation_items = tuple(
+                replace(source, official_trailer_url=prepared.official_trailer_url,
+                        official_trailer_channel_name=prepared.official_trailer_channel_name)
+                for source, prepared in zip(text_items, generation_items, strict=True)
             )
 
         generation_model_request = (
@@ -883,6 +898,7 @@ async def run_reserved_openai_generation(
             primary_generation
         )
 
+        await save_text_stage(pool, reservation, "primary_draft", primary_generation)
         rejected_response = None
         try:
             self_review_generation = await generator.generate_self_review_detailed(
@@ -897,6 +913,9 @@ async def run_reserved_openai_generation(
                 reservation.batch_id, ranking_run_id, error,
             )
             self_review_generation = primary_generation
+
+        if self_review_generation is not primary_generation:
+            await save_text_stage(pool, reservation, "self_review_draft", self_review_generation)
 
         integrity_outcome = (
             await _run_integrity_repairs_if_needed(
@@ -924,6 +943,9 @@ async def run_reserved_openai_generation(
                 rejected_response=rejected_response,
             )
         )
+
+        if problems := temporal_issues(generation.payload, generation_items):
+            raise ValueError(" ".join(problems))
 
         completion = (
             await complete_reserved_generation(

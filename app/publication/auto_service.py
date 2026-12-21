@@ -15,6 +15,7 @@ from app.db.auto_publications import (
     auto_delivery_statuses, claim_auto_post, finalize_auto_publication,
     find_due_auto_post, finish_auto_delivery, get_auto_plan, reserve_auto_delivery,
 )
+from app.generation.temporal_integrity import stale_date
 from app.generation.post_contract import MAXIMUM_POST_LENGTH
 from app.publication.approved_service import _resolve_image_file
 from app.publication.telegram_text import prepare_telegram_text
@@ -54,6 +55,9 @@ async def run_auto_publication(
     if source is None:
         return AutoPublicationResult(skipped_reason='no_unanswered_daily_post_due')
     post_id = source['generated_post_id']
+    if any(stale_date(paragraph, now.astimezone(UTC).date())
+           for paragraph in source['post_text'].split('\n\n')):
+        raise ValueError('Противоречие с датой выпуска перед автопубликацией')
     if len(source['post_text']) > MAXIMUM_POST_LENGTH:
         raise ValueError('Слишком длинный текст для автопубликации')
     image = _resolve_image_file(image_path=source['image_path'], expected_sha256=source['image_sha256'])
