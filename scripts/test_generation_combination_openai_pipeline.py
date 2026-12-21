@@ -615,6 +615,8 @@ async def main() -> int:
                         b.batch_id,
                         b.ranking_run_id,
                         b.batch_status,
+                        b.metadata->'primary_draft'->>'post_text' AS primary_text,
+                        b.metadata->'self_review_draft'->>'post_text' AS checked_text,
                         ARRAY(
                             SELECT bi.news_id
                             FROM top3_news.batch_items AS bi
@@ -644,6 +646,13 @@ async def main() -> int:
                     raise AssertionError(
                         "Replacement batch не найден."
                     )
+
+                assert persisted["primary_text"] == json.loads(
+                    fake_client.requests[1].input_text
+                )["source_post_text"]
+                assert persisted["checked_text"]
+                for request in fake_client.requests:
+                    assert json.loads(request.input_text)["publication_date_utc"] == TEST_PUBLICATION_DATE.isoformat()
 
                 persisted_news_ids = tuple(
                     int(value)

@@ -210,7 +210,10 @@ class FakeRevisionGenerationClient:
                 "ровно три новости."
             )
 
+        assert date.fromisoformat(input_payload["publication_date_utc"])
         expected_news_keys = {
+            "source_name", "source_url", "source_published_at",
+            "selection_reason", "related_articles",
             "position",
             "news_id",
             "title",
