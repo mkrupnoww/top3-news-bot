@@ -22,7 +22,7 @@ def normalize_upload(data: bytes) -> bytes:
     try:
         with Image.open(BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as image:
             w, h = image.size
-            if image.is_animated or w * h > 20_000_000 or max(w, h) > 20 * min(w, h):
+            if getattr(image, "is_animated", False) or w * h > 20_000_000 or max(w, h) > 20 * min(w, h):
                 raise ValueError("Нужна статичная картинка до 20 Мп с соотношением сторон до 20:1.")
             image = ImageOps.exif_transpose(image).convert("RGBA")
             rgb = Image.new("RGB", image.size, "white")
