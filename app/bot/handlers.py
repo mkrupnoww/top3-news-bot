@@ -89,7 +89,7 @@ def build_review_keyboard(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ В тест",
+                    text="❗ В тест",
                     callback_data=(
                         f"review:approve:{target}"
                     ),

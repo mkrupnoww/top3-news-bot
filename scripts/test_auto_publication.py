@@ -239,7 +239,7 @@ async def main():
             ["🤖 Через ИИ", "📝 Текст"], ["🖼 Картинка", "↩️ Назад"]]
         FakeCallback.data = FakeCallback.message.keyboard[1][1].callback_data
         await handle_review_callback(FakeCallback(), pool, FakeState())
-        assert [b.text for b in FakeCallback.message.keyboard[0]] == ["✅ В тест", "✏️ Изменить"]
+        assert [b.text for b in FakeCallback.message.keyboard[0]] == ["❗ В тест", "✏️ Изменить"]
         assert not await pool.fetchval("SELECT count(*) FROM review_actions WHERE generated_post_id=$1", post)
         assert (await find_due_auto_post(pool, now=NOW))["generated_post_id"] == post
         checks += 1

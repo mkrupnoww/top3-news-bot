@@ -55,7 +55,7 @@ def build_keyboard(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ В тест",
+                    text="❗ В тест",
                     callback_data=(
                         "review:approve:"
                         f"{generated_post_id}"
