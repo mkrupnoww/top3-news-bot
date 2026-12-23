@@ -45,36 +45,40 @@ async def run_auto_publication(
             generated_post_id=plan['generated_post_id'], published=True,
             channel_statuses=statuses, skipped_reason='already_published',
         )
-    if plan is None:
-        source = await find_due_auto_post(pool, now=now)
-    else:
-        async with pool.acquire() as connection:
-            source = await connection.fetchrow(
-                'SELECT * FROM generated_posts WHERE generated_post_id=$1', plan['generated_post_id'],
-            )
-    if source is None:
-        return AutoPublicationResult(skipped_reason='no_unanswered_daily_post_due')
-    post_id = source['generated_post_id']
-    if any(stale_date(paragraph, now.astimezone(UTC).date())
-           for paragraph in source['post_text'].split('\n\n')):
-        raise ValueError('Противоречие с датой выпуска перед автопубликацией')
-    if len(source['post_text']) > MAXIMUM_POST_LENGTH:
-        raise ValueError('Слишком длинный текст для автопубликации')
-    image = _resolve_image_file(image_path=source['image_path'], expected_sha256=source['image_sha256'])
-    caption = prepare_telegram_text(source['post_text'], text_format=source['text_format'])
-    if dry_run:
-        return AutoPublicationResult(generated_post_id=post_id, skipped_reason='dry_run')
-
-    bot = Bot(token=settings.telegram_bot_token.get_secret_value())
-    try:
+    # Если редактор успел сохранить новую версию во время проверки PNG,
+    # повторяем только подготовку. До фиксации плана нет отправок в Telegram.
+    for _ in range(3):
+        if plan is None:
+            source = await find_due_auto_post(pool, now=now)
+        else:
+            async with pool.acquire() as connection:
+                source = await connection.fetchrow(
+                    'SELECT * FROM generated_posts WHERE generated_post_id=$1', plan['generated_post_id'],
+                )
+        if source is None:
+            return AutoPublicationResult(skipped_reason='no_unanswered_daily_post_due')
+        post_id = source['generated_post_id']
+        if any(stale_date(paragraph, now.astimezone(UTC).date())
+               for paragraph in source['post_text'].split('\n\n')):
+            raise ValueError('Противоречие с датой выпуска перед автопубликацией')
+        if len(source['post_text']) > MAXIMUM_POST_LENGTH:
+            raise ValueError('Слишком длинный текст для автопубликации')
+        image = _resolve_image_file(image_path=source['image_path'], expected_sha256=source['image_sha256'])
+        caption = prepare_telegram_text(source['post_text'], text_format=source['text_format'])
+        if dry_run:
+            return AutoPublicationResult(generated_post_id=post_id, skipped_reason='dry_run')
         if plan is None:
             plan = await claim_auto_post(
                 pool, now=now, source_post=source,
                 target_chat_ids=(settings.channel_prod_id, settings.channel_prod_vip_id),
             )
-            if plan is None:
-                return AutoPublicationResult(skipped_reason='review_or_publication_won_race')
+        if plan is not None:
+            break
+    else:
+        return AutoPublicationResult(skipped_reason='review_or_publication_won_race')
 
+    bot = Bot(token=settings.telegram_bot_token.get_secret_value())
+    try:
         # Старые кнопки больше не должны предлагать ручное решение.
         async with pool.acquire() as connection:
             previews = await connection.fetch(

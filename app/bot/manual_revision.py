@@ -13,6 +13,7 @@ from app.generation.post_contract import MAXIMUM_POST_LENGTH
 from app.generation.temporal_integrity import stale_date
 from app.publication.telegram_text import prepare_telegram_text
 
+UPLOAD_DIR = Path("data/images/generated")
 MAX_BYTES = 10_000_000
 
 
@@ -49,7 +50,7 @@ async def read_upload(message):
 
 
 def store_png(data, digest):
-    folder = Path("data/images/generated")
+    folder = UPLOAD_DIR
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"manual_{digest}.png"
     with NamedTemporaryFile(dir=folder, delete=False) as tmp:

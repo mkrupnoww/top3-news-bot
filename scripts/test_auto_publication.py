@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramForbiddenError
@@ -264,13 +264,31 @@ async def main():
             except ValueError:
                 continue
             raise AssertionError("Invalid text")
-        text_id = await edit(post, text="**Новый** текст")
+        from aiogram.fsm.context import FSMContext
+        from aiogram.fsm.storage.base import StorageKey
+        from aiogram.fsm.storage.memory import MemoryStorage
+        from app.bot.handlers import handle_manual_revision
+        state = FSMContext(MemoryStorage(), StorageKey(bot_id=1, chat_id=REVIEWER, user_id=REVIEWER))
+        msg = FakeCallback.message
+        msg.from_user = FakeCallback.from_user
+        msg.chat = SimpleNamespace(id=REVIEWER)
+        msg.bot = SimpleNamespace(send_photo=AsyncMock(), download=AsyncMock(return_value=photo))
+        msg.text = "**Новый** текст"
+        FakeCallback.data = f"review:text:{post}:{digest[:16]}"
+        await handle_review_callback(FakeCallback(), pool, state)
+        await handle_manual_revision(msg, pool, state)
+        assert await state.get_state() is None
         source = await find_due_auto_post(pool, now=NOW)
-        assert source["generated_post_id"] == text_id and source["image_sha256"] == digest
-        from contextlib import chdir
-        with chdir(tmp):
-            image_id = await edit(text_id, png=png)
-        await pool.execute("UPDATE generated_posts SET image_path=$2 WHERE generated_post_id=$1",image_id,str(Path(tmp)/"data/images/generated"/f"manual_{sha256(png).hexdigest()}.png"))
+        text_id = source["generated_post_id"]
+        assert text_id != post and source["image_sha256"] == digest
+        msg.photo = [SimpleNamespace(file_size=len(photo.getvalue()))]
+        msg.media_group_id = None
+        FakeCallback.data = f"review:image:{text_id}:{digest[:16]}"
+        await handle_review_callback(FakeCallback(), pool, state)
+        with patch("app.bot.manual_revision.UPLOAD_DIR", Path(tmp)):
+            await handle_manual_revision(msg, pool, state)
+        assert msg.bot.send_photo.await_count == 2 and await state.get_state() is None
+        image_id = await pool.fetchval("SELECT generated_post_id FROM generated_posts WHERE batch_id=$1 AND version_number=3",batch)
         source = await find_due_auto_post(pool, now=NOW)
         assert source["generated_post_id"] == image_id and source["post_text"] == "**Новый** текст"
         assert source["image_sha256"] == sha256(png).hexdigest()
@@ -299,6 +317,16 @@ async def main():
             result = await run()
             assert result.channel_statuses == {CHANNELS[0]:"failed",CHANNELS[1]:"published"}
             assert [x["chat_id"] for x in FakeBot.sends] == [CHANNELS[1]]
+        checks += 1
+
+        post, batch = await fixture()
+        async def edit_before_claim(pool, **kwargs):
+            if kwargs["source_post"]["generated_post_id"] == post:
+                await edit(post, text="Последняя версия")
+            return await claim_auto_post(pool, **kwargs)
+        with patch.object(service, "Bot", FakeBot), patch.object(service, "claim_auto_post", edit_before_claim):
+            assert (await run()).published
+            assert [x["caption"] for x in FakeBot.sends] == ["Последняя версия"] * 2
         checks += 1
 
         # Конфигурация валидируется без подключения к Telegram.

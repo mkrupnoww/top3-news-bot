@@ -111,7 +111,7 @@ async def claim_auto_post(
             # Исключаем отправку старой версии при изменении после preflight.
             for field in ('generated_post_id', 'post_text', 'text_format', 'image_path', 'image_sha256'):
                 if post[field] != source_post[field]:
-                    raise ValueError("Пост изменился после подготовки автопубликации")
+                    return None  # Сервис повторит подготовку на новой версии.
             plan = await connection.fetchrow(
                 """INSERT INTO daily_auto_publications
                    (generated_post_id, publication_date, target_chat_ids, deadline_at)
