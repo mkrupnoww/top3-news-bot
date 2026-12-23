@@ -8,7 +8,7 @@ import asyncpg
 from aiogram import Bot
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter, TelegramUnauthorizedError
-from aiogram.types import FSInputFile
+from aiogram.types import FSInputFile, InputPaidMediaPhoto
 
 from app.config import Settings
 from app.db.auto_publications import (
@@ -89,9 +89,11 @@ async def run_auto_publication(
             except Exception:
                 logger.warning('Не удалось убрать review-кнопки поста %s', post_id, exc_info=True)
 
-        for chat_id in plan['target_chat_ids']:
+        # Порядок адресатов закреплён при создании плана, включая повторы.
+        for index, chat_id in enumerate(plan['target_chat_ids']):
+            stars = settings.channel_prod_image_stars if index == 0 else 0
             request = {
-                'publication_mode': 'daily_no_response', 'chat_id': chat_id,
+                'star_count': stars, 'publication_mode': 'daily_scheduled', 'chat_id': chat_id,
                 'source_post_text': source['post_text'], 'source_text_format': source['text_format'],
                 'photo': {'path': source['image_path'], 'sha256': source['image_sha256']},
                 'caption': {'text': caption.text, 'text_format': caption.text_format, 'parse_mode': caption.parse_mode},
@@ -107,13 +109,19 @@ async def run_auto_publication(
                 chat = await bot.get_chat(chat_id)
                 if chat.type != ChatType.CHANNEL:
                     raise ValueError('Получатель автопубликации не является каналом')
-                sending = True
-                message = await bot.send_photo(
-                    chat_id=chat_id, photo=FSInputFile(image), caption=caption.text,
-                    parse_mode=caption.parse_mode, disable_notification=True,
-                )
+                common = dict(chat_id=chat_id, caption=caption.text,
+                              parse_mode=caption.parse_mode, disable_notification=True)
+                if stars:
+                    if not chat.can_send_paid_media:
+                        raise ValueError('Канал не разрешает платные изображения')
+                    media = InputPaidMediaPhoto(media=FSInputFile(image))
+                    sending = True
+                    message = await bot.send_paid_media(**common, star_count=stars, media=[media])
+                else:
+                    sending = True
+                    message = await bot.send_photo(**common, photo=FSInputFile(image))
             except Exception as error:
-                # Потеря ответа sendPhoto не доказывает отсутствие сообщения.
+                # Потеря ответа Telegram не доказывает отсутствие сообщения.
                 rejected = isinstance(error, (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter, TelegramUnauthorizedError))
                 status = 'failed' if not sending or rejected else 'unknown'
                 logger.exception('Auto publication post=%s channel=%s status=%s', post_id, chat_id, status)
@@ -123,7 +131,7 @@ async def run_auto_publication(
                     logger.exception('Не удалось завершить попытку %s; started блокирует дубликат', attempt_id)
                 continue
 
-            response = {'message_id': message.message_id, 'chat_id': message.chat.id, 'transport': 'native_photo'}
+            response = {'message_id': message.message_id, 'chat_id': message.chat.id, 'transport': 'paid_photo' if stars else 'native_photo', 'star_count': stars}
             try:
                 await finish_auto_delivery(pool, attempt_id=attempt_id, status='published', message_id=message.message_id, response=response)
             except Exception as error:

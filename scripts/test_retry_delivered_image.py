@@ -73,7 +73,7 @@ async def main():
         assert result['preview_updated'] and clients[0].calls==2 and len(FakeBot.calls)==1
         assert FakeBot.calls[0]['message_id']==544
         assert FakeBot.calls[0]['media'].caption==prepare_telegram_text(old['post_text'],text_format=old['text_format']).text
-        assert [b.text for b in FakeBot.calls[0]['reply_markup'].inline_keyboard[0]]==['✅ В тест','✏️ Изменить','❌ Отклонить']
+        assert [b.text for b in FakeBot.calls[0]['reply_markup'].inline_keyboard[0]]==['✅ В тест','✏️ Изменить']
         fresh=await pool.fetchrow('SELECT * FROM generated_posts WHERE generated_post_id=180')
         assert fresh['post_text']==old['post_text'] and fresh['image_sha256']!=old['image_sha256']
         assert await pool.fetchval('SELECT image_generation_id FROM daily_workflow_runs WHERE daily_workflow_run_id=159')==result['image_generation_id']

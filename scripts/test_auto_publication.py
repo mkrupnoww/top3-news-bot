@@ -40,10 +40,17 @@ class FakeBot:
         self.session = FakeSession()
 
     async def get_chat(self, chat_id):
-        return SimpleNamespace(type=ChatType.CHANNEL)
+        return SimpleNamespace(type=ChatType.CHANNEL, can_send_paid_media=True)
 
     async def edit_message_reply_markup(self, **kwargs):
         pass
+
+    async def send_paid_media(self, **kwargs):
+        from aiogram.methods import SendPaidMedia
+        request = SendPaidMedia(**kwargs)
+        assert request.star_count == 1 and len(request.media) == 1
+        assert request.chat_id == CHANNELS[0]
+        return await self.send_photo(**kwargs)
 
     async def send_photo(self, **kwargs):
         type(self).sends.append(kwargs)
@@ -106,13 +113,13 @@ async def main():
             assert r.published and set(r.channel_statuses) == set(CHANNELS)
             assert [x['chat_id'] for x in FakeBot.sends] == list(CHANNELS)
             assert FakeBot.sends[0]['caption'] == FakeBot.sends[1]['caption']
-            assert FakeBot.sends[0]['photo'].path == FakeBot.sends[1]['photo'].path
+            assert FakeBot.sends[0]['media'][0].media.path == FakeBot.sends[1]['photo'].path
             assert await pool.fetchval('SELECT batch_status FROM publication_batches WHERE batch_id=$1', batch) == 'published'
             assert not await pool.fetchval("SELECT count(*) FROM review_actions WHERE generated_post_id=$1 AND reviewer_type='human'", post)
             assert (await run()).published and len(FakeBot.sends) == 2
             checks += 1
 
-            for action in ('approve','change','reject'):
+            for action in ('approve','reject'):
                 post, batch = await fixture()
                 await record_review_button_interaction(pool, generated_post_id=post, telegram_user_id=REVIEWER, action=action)
                 assert (await run()).generated_post_id is None and not FakeBot.sends
@@ -130,7 +137,7 @@ async def main():
             # Другая версия того же batch уже получила человеческое решение.
             post, batch = await fixture()
             old = await pool.fetchval("INSERT INTO generated_posts(batch_id, version_number, post_status, post_text) VALUES($1,2,'superseded','old') RETURNING generated_post_id", batch)
-            await pool.execute("INSERT INTO review_actions(generated_post_id,reviewer_type,reviewer_telegram_user_id,decision) VALUES($1,'human',$2,'comment')", old, REVIEWER)
+            await pool.execute("INSERT INTO review_actions(generated_post_id,reviewer_type,reviewer_telegram_user_id,decision) VALUES($1,'human',$2,'approve')", old, REVIEWER)
             assert (await run()).generated_post_id is None
             checks += 1
 
@@ -178,7 +185,7 @@ async def main():
                     await connection.fetchrow('SELECT * FROM generated_posts WHERE generated_post_id=$1 FOR UPDATE', post)
                     claiming = asyncio.create_task(claim_auto_post(pool, now=NOW, source_post=source, target_chat_ids=CHANNELS))
                     await asyncio.sleep(0.1)
-                    await connection.execute("INSERT INTO review_actions(generated_post_id,reviewer_type,reviewer_telegram_user_id,decision) VALUES($1,'human',$2,'comment')", post, REVIEWER)
+                    await connection.execute("INSERT INTO review_actions(generated_post_id,reviewer_type,reviewer_telegram_user_id,decision) VALUES($1,'human',$2,'approve')", post, REVIEWER)
                 assert await claiming is None
             assert await get_auto_plan(pool, now=NOW) is None
             checks += 1
@@ -212,7 +219,7 @@ async def main():
             assert await get_auto_plan(pool, now=NOW) is None and not FakeBot.sends
             checks += 1
 
-        # Настоящий handler: change записывается до ожидания комментария; /cancel не стирает БД.
+        # Навигация не меняет очередь и не создаёт решений.
         from app.bot.handlers import handle_review_callback
         post, batch = await fixture()
         class FakeState:
@@ -220,7 +227,7 @@ async def main():
             async def set_state(self, state): pass
             async def update_data(self, **kwargs): pass
         class FakeMessage:
-            async def edit_reply_markup(self, **kwargs): pass
+            async def edit_reply_markup(self, **kwargs): self.keyboard = kwargs["reply_markup"].inline_keyboard
             async def answer(self, *args, **kwargs): pass
         class FakeCallback:
             data = f'review:change:{post}'
@@ -228,8 +235,70 @@ async def main():
             message = FakeMessage()
             async def answer(self, *args, **kwargs): pass
         await handle_review_callback(FakeCallback(), pool, FakeState())
-        assert await pool.fetchval("SELECT count(*) FROM review_actions WHERE generated_post_id=$1 AND review_details->>'button_clicked'='change'", post) == 1
+        assert [[b.text for b in row] for row in FakeCallback.message.keyboard] == [
+            ["🤖 Через ИИ", "📝 Текст"], ["🖼 Картинка", "↩️ Назад"]]
+        FakeCallback.data = FakeCallback.message.keyboard[1][1].callback_data
+        await handle_review_callback(FakeCallback(), pool, FakeState())
+        assert [b.text for b in FakeCallback.message.keyboard[0]] == ["✅ В тест", "✏️ Изменить"]
+        assert not await pool.fetchval("SELECT count(*) FROM review_actions WHERE generated_post_id=$1", post)
+        assert (await find_due_auto_post(pool, now=NOW))["generated_post_id"] == post
+        checks += 1
+
+        from app.bot.manual_revision import save_manual_revision, normalize_upload
+        from io import BytesIO
+        photo = BytesIO()
+        Image.new("RGB", (96, 64), "blue").save(photo, "JPEG")
+        png = normalize_upload(photo.getvalue())
+        assert png.startswith(b"\x89PNG")
+        for bad in (b"bad", b""):
+            try:
+                normalize_upload(bad)
+            except ValueError:
+                continue
+            raise AssertionError("Invalid photo")
+        async def edit(pid, **fields):
+            return await save_manual_revision(pool, post_id=pid, user_id=REVIEWER, expected_sha=digest, **fields)
+        for bad in ("", "x"*1001, "**bad"):
+            try:
+                await edit(post, text=bad)
+            except ValueError:
+                continue
+            raise AssertionError("Invalid text")
+        text_id = await edit(post, text="**Новый** текст")
+        source = await find_due_auto_post(pool, now=NOW)
+        assert source["generated_post_id"] == text_id and source["image_sha256"] == digest
+        from contextlib import chdir
+        with chdir(tmp):
+            image_id = await edit(text_id, png=png)
+        await pool.execute("UPDATE generated_posts SET image_path=$2 WHERE generated_post_id=$1",image_id,str(Path(tmp)/"data/images/generated"/f"manual_{sha256(png).hexdigest()}.png"))
+        source = await find_due_auto_post(pool, now=NOW)
+        assert source["generated_post_id"] == image_id and source["post_text"] == "**Новый** текст"
+        assert source["image_sha256"] == sha256(png).hexdigest()
+        try:
+            await edit(post, text="Устаревший текст")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Stale version accepted")
+        with patch.object(service, "Bot", FakeBot):
+            assert (await run()).published
+            assert FakeBot.sends[0]["star_count"] == 1 and "star_count" not in FakeBot.sends[1]
+            assert FakeBot.sends[0]["caption"] == FakeBot.sends[1]["caption"] == "<b>Новый</b> текст"
+        checks += 1
+
+        post, batch = await fixture()
+        updated = await edit(post, text="Исправлено")
+        await record_review_button_interaction(pool, generated_post_id=updated, telegram_user_id=REVIEWER, action="approve")
         assert await find_due_auto_post(pool, now=NOW) is None
+        checks += 1
+
+        post, batch = await fixture()
+        async def no_paid(self, chat_id):
+            return SimpleNamespace(type=ChatType.CHANNEL, can_send_paid_media=False)
+        with patch.object(service, "Bot", FakeBot), patch.object(FakeBot, "get_chat", no_paid):
+            result = await run()
+            assert result.channel_statuses == {CHANNELS[0]:"failed",CHANNELS[1]:"published"}
+            assert [x["chat_id"] for x in FakeBot.sends] == [CHANNELS[1]]
         checks += 1
 
         # Конфигурация валидируется без подключения к Telegram.

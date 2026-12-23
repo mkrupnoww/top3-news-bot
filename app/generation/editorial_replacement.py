@@ -82,7 +82,7 @@ async def _activate(pool, *, source, plan, post_id):
                 raise ValueError('Исходный выпуск изменился во время замены')
             if new['post_status'] != 'awaiting_review' or new['batch_status'] != 'awaiting_review' or not new['image_path'] or not new['image_sha256']:
                 raise ValueError('Новый текст и изображение ещё не готовы')
-            # Реальная человеческая реакция наследуется новым batch, не разрешая auto publish.
+            # Сохраняем связь новой подборки с исходным замечанием редактора.
             await connection.execute("""INSERT INTO review_actions(generated_post_id,reviewer_type,reviewer_telegram_user_id,decision,comment_text,review_details)
                 VALUES($1,'human',$2,'comment','Подборка заменена по замечанию редактора.',jsonb_build_object('source_review_action_id',$3::bigint))""",post_id,source['reviewer_telegram_user_id'],source['review_action_id'])
             await connection.execute("UPDATE generated_posts SET post_status='superseded' WHERE batch_id=$1 AND post_status='awaiting_review'",source['batch_id'])

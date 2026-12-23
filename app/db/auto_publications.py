@@ -12,39 +12,54 @@ def publication_deadline(now: datetime) -> datetime:
     return datetime.combine(now.astimezone(UTC).date(), time(12), UTC)
 
 
-# Выполненное техническое image-only восстановление не является нажатием review-кнопки.
-# Неоконченные правки и все реальные решения/кнопки продолжают блокировать auto publish.
+# Решения редактора и незавершённое техническое восстановление.
 _HUMAN_REVIEW_BLOCKS_AUTO = """
-    ra.reviewer_type='human' AND NOT (
-        COALESCE(ra.requested_action,'')='regenerate_image'
-        AND COALESCE(ra.review_details->>'source','')='explicit_codex_chat_request'
-        AND COALESCE(ra.review_details->>'operator_image_update_complete','false')='true'
-        AND EXISTS (SELECT 1 FROM image_generation_requests igr
-            WHERE igr.review_action_id=ra.review_action_id AND igr.generated_post_id=bp.generated_post_id
-              AND igr.image_status='completed' AND igr.image_sha256=bp.image_sha256
-              AND igr.image_path=bp.image_path)
+    ra.reviewer_type='human' AND (
+        ra.decision IN ('approve','reject')
+        OR ra.review_details->>'button_clicked' IN ('approve','reject')
+        OR (ra.review_details->>'source'='explicit_codex_chat_request' AND NOT (
+            COALESCE(ra.requested_action,'')='regenerate_image'
+            AND COALESCE(ra.review_details->>'operator_image_update_complete','false')='true'
+            AND EXISTS (SELECT 1 FROM image_generation_requests igr
+                WHERE igr.review_action_id=ra.review_action_id AND igr.generated_post_id=bp.generated_post_id
+                  AND igr.image_status='completed' AND igr.image_sha256=bp.image_sha256
+                  AND igr.image_path=bp.image_path)
+        ))
     )
 """
 
+# Текстовые версии остаются в одном batch. Замена инфоповода создаёт новый.
+# Только подтверждённая доставка исходного выпуска открывает цепочку правок.
 _DUE_POST_SQL = f"""
+    WITH RECURSIVE edition(batch_id) AS (
+        SELECT d.batch_id FROM daily_workflow_runs d
+        JOIN generated_posts original ON original.generated_post_id=d.generated_post_id
+             AND original.batch_id=d.batch_id
+        WHERE d.publication_date=$1 AND d.workflow_status='awaiting_review'
+          AND EXISTS (SELECT 1 FROM review_delivery_attempts r
+                      WHERE r.generated_post_id=d.generated_post_id
+                        AND r.delivery_status='sent' AND r.sent_at < $2)
+        UNION
+        SELECT er.new_batch_id FROM edition e
+        JOIN generated_posts prev ON prev.batch_id=e.batch_id
+        JOIN editorial_replacement_requests er ON er.source_generated_post_id=prev.generated_post_id
+        WHERE er.replacement_status='completed' AND er.completed_at < $2
+    )
     SELECT p.*, b.batch_status, b.publication_date
-    FROM daily_workflow_runs d
-    JOIN generated_posts p ON p.generated_post_id=d.generated_post_id
-    JOIN publication_batches b ON b.batch_id=p.batch_id AND b.batch_id=d.batch_id
-    WHERE d.publication_date=$1 AND b.publication_date=$1
-      AND d.workflow_status='awaiting_review'
+    FROM edition e JOIN publication_batches b USING(batch_id)
+    JOIN generated_posts p USING(batch_id)
+    WHERE b.publication_date=$1
       AND p.post_status='awaiting_review' AND b.batch_status='awaiting_review'
+      AND p.image_path IS NOT NULL AND p.image_sha256 IS NOT NULL
       AND COALESCE(b.metadata->>'editorial_replacement_pending','false') <> 'true'
       AND p.created_at < $2
-      AND EXISTS (SELECT 1 FROM review_delivery_attempts r
-                  WHERE r.generated_post_id=p.generated_post_id
-                    AND r.delivery_status='sent' AND r.sent_at < $2)
       AND NOT EXISTS (SELECT 1 FROM generated_posts bp
                       JOIN review_actions ra USING (generated_post_id)
-                      WHERE bp.batch_id=b.batch_id AND {_HUMAN_REVIEW_BLOCKS_AUTO})
+                      WHERE bp.batch_id IN (SELECT batch_id FROM edition) AND {_HUMAN_REVIEW_BLOCKS_AUTO})
       AND NOT EXISTS (SELECT 1 FROM generated_posts bp
                       JOIN publication_attempts pa USING (generated_post_id)
-                      WHERE bp.batch_id=b.batch_id)
+                      WHERE bp.batch_id IN (SELECT batch_id FROM edition))
+    ORDER BY p.version_number DESC LIMIT 1
 """
 
 

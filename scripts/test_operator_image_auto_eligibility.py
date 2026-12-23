@@ -30,7 +30,7 @@ async def main():
                 if case=='wrong_hash':await c.execute("UPDATE generated_posts SET image_sha256=$1 WHERE generated_post_id=180",'0'*64)
                 if case=='button':
                     reviewer=await c.fetchval('SELECT reviewer_telegram_user_id FROM review_actions WHERE review_action_id=127')
-                    await record_review_button_interaction(TxPool(c),generated_post_id=180,telegram_user_id=reviewer,action='change')
+                    await record_review_button_interaction(TxPool(c),generated_post_id=180,telegram_user_id=reviewer,action='approve')
                 now=datetime(2026,11,5,12,tzinfo=UTC)
                 source=await find_due_auto_post(TxPool(c),now=now)
                 assert (source is not None)==expected,case

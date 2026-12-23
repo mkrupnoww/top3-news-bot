@@ -13,6 +13,7 @@ from aiogram.types import (
     Message,
 )
 
+from app.bot.manual_revision import read_upload, save_manual_revision
 from app.bot.review_source_messages import (
     build_review_source_messages,
 )
@@ -59,6 +60,20 @@ class ReviewRevisionStates(StatesGroup):
     """Состояния диалога редакционной доработки."""
 
     waiting_for_comment = State()
+    manual_text = State()
+    manual_image = State()
+
+
+def build_edit_keyboard(post_id, digest):
+    target = str(post_id) + (f":{digest[:REVIEW_IMAGE_TOKEN_LENGTH]}" if digest else "")
+
+    def button(label, action):
+        return InlineKeyboardButton(text=label, callback_data=f"review:{action}:{target}")
+
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [button("🤖 Через ИИ", "ai"), button("📝 Текст", "text")],
+        [button("🖼 Картинка", "image"), button("↩️ Назад", "back")],
+    ])
 
 
 def build_review_keyboard(
@@ -83,12 +98,6 @@ def build_review_keyboard(
                     text="✏️ Изменить",
                     callback_data=(
                         f"review:change:{target}"
-                    ),
-                ),
-                InlineKeyboardButton(
-                    text="❌ Отклонить",
-                    callback_data=(
-                        f"review:reject:{target}"
                     ),
                 ),
             ]
@@ -453,7 +462,7 @@ async def handle_review_callback(
 
     _, action, generated_post_id_text, *token = parts
 
-    if action not in {"approve", "change", "reject"}:
+    if action not in {"approve", "change", "back", "ai", "text", "image"}:
         await callback.answer(
             "Неизвестное действие.",
             show_alert=True,
@@ -491,7 +500,7 @@ async def handle_review_callback(
     try:
         image_sha256 = await record_review_button_interaction(
             db_pool, generated_post_id=generated_post_id,
-            telegram_user_id=bot_user.telegram_user_id, action=action,
+            telegram_user_id=bot_user.telegram_user_id, action="approve" if action == "approve" else "change",
             image_token=token[0] if token else None,
         )
     except (LookupError, ValueError, PermissionError) as error:
@@ -502,16 +511,42 @@ async def handle_review_callback(
         await callback.answer("Не удалось сохранить нажатие. Попробуйте ещё раз.", show_alert=True)
         return
 
-    if action == "change":
-        await state.clear()
-        await state.set_state(
-            ReviewRevisionStates.waiting_for_comment
-        )
-        await state.update_data(
-            generated_post_id=generated_post_id, image_sha256=image_sha256,
-        )
+    if action in {"change", "back"}:
+        keyboard = build_edit_keyboard if action == "change" else build_review_keyboard
+        await callback.answer()
+        await callback.message.edit_reply_markup(reply_markup=keyboard(generated_post_id, image_sha256))
+        return
 
-        await remove_callback_keyboard(callback)
+    if action in {"ai", "text", "image"}:
+        await state.clear()
+        await state.set_state({
+            "ai": ReviewRevisionStates.waiting_for_comment,
+            "text": ReviewRevisionStates.manual_text,
+            "image": ReviewRevisionStates.manual_image,
+        }[action])
+        await state.update_data(generated_post_id=generated_post_id, image_sha256=image_sha256)
+        await callback.message.edit_reply_markup(
+            reply_markup=build_review_keyboard(generated_post_id, image_sha256),
+        )
+        if action == "text":
+            await callback.answer()
+            draft = await get_review_draft_by_id(db_pool, generated_post_id=generated_post_id)
+            if draft is None:
+                await state.clear()
+                await send_callback_message(callback, "Версия недоступна. Проверь /review.")
+                return
+            await send_callback_message(callback,
+                f"Пришли полный текст поста одним сообщением до {MAXIMUM_POST_LENGTH} символов, "
+                "включая заголовок и подпись. Жирный шрифт — **текст**. "
+                "Картинка сохранится. Отмена ввода — /cancel. Ниже текст для копирования.")
+            await callback.message.answer(draft.post_text, parse_mode=None, disable_web_page_preview=True)
+            return
+        if action == "image":
+            await callback.answer()
+            await send_callback_message(callback,
+                "Пришли одну картинку как фото или файл PNG, JPEG, WebP до 10 МБ. "
+                "Текст останется прежним. Отмена ввода — /cancel.")
+            return
 
         await callback.answer(
             "Введите замечания."
@@ -589,30 +624,8 @@ async def handle_review_callback(
         )
         return
 
-    if result.decision == "approve":
-        result_text = (
-            "✅ Черновик одобрен.\n\n"
-            f"Generated post ID: {result.generated_post_id}\n"
-            f"Статус поста: {result.post_status}\n"
-            f"Статус подборки: {result.batch_status}\n\n"
-            "Публикация в канал пока не выполнялась."
-        )
-
-        publish_keyboard = (
-            build_publish_keyboard(
-                result.generated_post_id
-            )
-            if can_publish(bot_user)
-            else None
-        )
-    else:
-        result_text = (
-            "❌ Черновик отклонён.\n\n"
-            f"Generated post ID: {result.generated_post_id}\n"
-            f"Статус поста: {result.post_status}\n"
-            f"Статус подборки: {result.batch_status}"
-        )
-        publish_keyboard = None
+    result_text = "✅ Выпуск снят с автопубликации. Теперь его можно отправить в тест."
+    publish_keyboard = build_publish_keyboard(result.generated_post_id) if can_publish(bot_user) else None
 
     await callback.answer("Решение сохранено.")
 
@@ -655,6 +668,50 @@ async def handle_cancel(
         "Черновик не изменён.\n\n"
         "Для повторной проверки используйте /review."
     )
+
+
+async def show_revision(message, pool, post_id):
+    try:
+        draft = await get_review_draft_by_id(pool, generated_post_id=post_id)
+        if not draft:
+            raise LookupError("Черновик уже недоступен")
+        await send_review_draft_preview(
+            message, draft=draft, reply_markup=build_review_keyboard(post_id, draft.image_sha256),
+        )
+    except Exception:
+        logger.exception("Не удалось показать версию %s", post_id)
+        await message.answer("Правка сохранена. Для просмотра открой /review.")
+
+
+@router.message(ReviewRevisionStates.manual_text)
+@router.message(ReviewRevisionStates.manual_image)
+async def handle_manual_revision(message: Message, db_pool: asyncpg.Pool, state: FSMContext):
+    user = await get_authorized_user(db_pool, message.from_user.id)
+    if not user or not can_review(user):
+        await state.clear()
+        await message.answer("Недостаточно прав.")
+        return
+    data = await state.get_data()
+    try:
+        if await state.get_state() == ReviewRevisionStates.manual_text.state:
+            if not message.text or message.text.startswith("/"):
+                raise ValueError("Пришли полный текст сообщения или /cancel.")
+            change = {"text": message.text}
+        else:
+            change = {"png": await read_upload(message)}
+        new_id = await save_manual_revision(
+            db_pool, post_id=data["generated_post_id"], user_id=user.telegram_user_id,
+            expected_sha=data["image_sha256"], **change,
+        )
+    except (ValueError, PermissionError) as error:
+        await message.answer(f"{error} Отмена ввода — /cancel.")
+        return
+    except Exception:
+        logger.exception("Ошибка ручной правки")
+        await message.answer("Не удалось подтвердить правку. Проверь /review.")
+        return
+    await state.clear()
+    await show_revision(message, db_pool, new_id)
 
 
 @router.message(
@@ -840,8 +897,9 @@ async def handle_revision_comment(
             await state.clear()
             await message.answer(
                 "✅ Подборка заменена: выбран другой инфоповод, созданы новый текст и изображение. "
-                "Новая версия ожидает проверки. Отправьте /review."
+                "Новая версия готова."
             )
+            await show_revision(message, db_pool, replacement.generated_post_id)
             logger.info("Editorial replacement completed: review_action_id=%s, batch_id=%s, post_id=%s, news_ids=%s",
                         review_action_id, replacement.batch_id, replacement.generated_post_id, replacement.news_ids)
             return
@@ -900,18 +958,7 @@ async def handle_revision_comment(
         )
         return
 
-    await message.answer(
-        "✅ Новая версия текста создана.\n\n"
-        f"Исходный Generated post ID: "
-        f"{generated_post_id}\n"
-        f"Новый Generated post ID: "
-        f"{revision_result.generated_post_id}\n"
-        f"Версия: "
-        f"{revision_result.target_version_number}\n"
-        "Статус: awaiting_review\n\n"
-        "Отправьте /review, чтобы проверить "
-        "новую версию."
-    )
+    await show_revision(message, db_pool, revision_result.generated_post_id)
 
     logger.info(
         "Review revision completed: "

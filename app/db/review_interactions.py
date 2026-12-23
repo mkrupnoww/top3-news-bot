@@ -43,7 +43,8 @@ async def record_review_button_interaction(
                 generated_post_id,
             ):
                 raise ValueError(STALE_REVIEW_MESSAGE)
-            # comment не меняет прежнюю семантику approve/reject/changes_required.
+            if action == "change":
+                return image_sha256
             await connection.execute(
                 """INSERT INTO review_actions
                    (generated_post_id, reviewer_type, reviewer_telegram_user_id,

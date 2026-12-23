@@ -64,6 +64,7 @@ class Settings(BaseSettings):
         validation_alias="TELEGRAM_CHANNEL_ID",
     )
 
+    channel_prod_image_stars: int = Field(default=1, ge=1, le=25000, validation_alias="CHANNEL_PROD_IMAGE_STARS")
     channel_prod_id: int | None = Field(default=None, validation_alias="CHANNEL_PROD_ID")
     channel_prod_vip_id: int | None = Field(default=None, validation_alias="CHANNEL_PROD_VIP_ID")
     auto_publication_enabled: bool = Field(default=False, validation_alias="AUTO_PUBLICATION_ENABLED")
