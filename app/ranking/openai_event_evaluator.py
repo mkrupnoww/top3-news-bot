@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
+import logging
 
 from pydantic import (
     BaseModel,
@@ -1069,6 +1070,21 @@ def _payload_coverage(
     )
 
 
+def _normalize_reach(member: OpenAIEventMemberPayload) -> None:
+    """Снижаем противоречивый охват, не меняя роль или представителя события."""
+    independent = member.is_independent_source and member.source_relation in {"primary", "independent"}
+    counted = member.counts_toward_reach and independent
+    if (independent, counted) == (member.is_independent_source, member.counts_toward_reach):
+        return
+    logging.getLogger(__name__).warning(
+        "Normalized reach news_id=%s relation=%s independent=%s->%s counted=%s->%s",
+        member.news_id, member.source_relation, member.is_independent_source,
+        independent, member.counts_toward_reach, counted,
+    )
+    member.is_independent_source = independent
+    member.counts_toward_reach = counted
+
+
 def _effective_source_weight(
     *,
     member: OpenAIEventMemberPayload,
@@ -1220,6 +1236,8 @@ def _build_events(
 
     historical_ids = published_news_ids(selection.published_history)
     for event in payload.events:
+        for member in event.members:
+            _normalize_reach(member)
         if historical_ids and 'duplicate_of_published_news_id' not in event.model_fields_set:
             raise ValueError('Модель не вернула результат проверки опубликованной истории')
         duplicate = event.duplicate_of_published_news_id

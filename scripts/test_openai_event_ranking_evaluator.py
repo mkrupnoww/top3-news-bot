@@ -582,6 +582,32 @@ async def test_representative_flag_normalization() -> None:
     print("client_call_count=1")
 
 
+async def test_normalize_reach() -> None:
+    from app.db.daily_background_ranking_recovery import is_reach_failure
+    assert is_reach_failure(dict(error_type="ValueError", error_message=
+        "В расчёте охвата могут участвовать только primary или independent источники."))
+    assert not is_reach_failure(dict(error_type="ValueError", error_message="unknown"))
+    for relation in ("syndicated", "duplicate", "primary", "independent"):
+        for independent in (False, True):
+            for counted in (False, True):
+                payload = build_valid_payload()
+                member = payload["events"][0]["members"][0]
+                member.update(source_relation=relation, is_independent_source=independent,
+                              counts_toward_reach=counted)
+                evaluator, client = build_evaluator(build_response(payload))
+                selection = build_selection()
+                result = await evaluator.evaluate_prepared_request(selection, evaluator.build_request(selection))
+                assert len(client.requests) == 1
+                item = next(m for event in result.events for m in event.members if m.news_id == member["news_id"])
+                allowed = independent and relation in ("primary", "independent")
+                assert item.source_relation == relation and item.is_representative
+                assert item.is_independent_source == allowed
+                assert item.counts_toward_reach == (allowed and counted)
+                weight = next(c.source_weight for c in selection.candidates if c.news_id == item.news_id)
+                assert item.source_weight == (weight if allowed and counted else 0)
+    print("Source reach: all 16 combinations OK")
+
+
 async def test_complete_response() -> None:
     """Проверяет обычный путь без repair."""
 
@@ -1520,6 +1546,7 @@ async def main() -> int:
 
     test_build_request()
     await test_representative_flag_normalization()
+    await test_normalize_reach()
     await test_complete_response()
     await test_successful_repair()
     await test_degraded_after_unsuccessful_repair()
