@@ -109,7 +109,8 @@ async def claim_auto_post(
             if touched:
                 return None
             # Исключаем отправку старой версии при изменении после preflight.
-            for field in ('generated_post_id', 'post_text', 'text_format', 'image_path', 'image_sha256'):
+            for field in ('generated_post_id', 'post_text', 'text_format', 'image_path', 'image_sha256',
+                          'image_model_name', 'image_prompt_version'):
                 if post[field] != source_post[field]:
                     return None  # Сервис повторит подготовку на новой версии.
             plan = await connection.fetchrow(

@@ -15,6 +15,9 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
+from app.generation.image_generator import (
+    OPENAI_IMAGE_FALLBACK_PROMPT_VERSION, OPENAI_IMAGE_VERSATILE_PROMPT_VERSION,
+)
 from app.db.auto_publications import claim_auto_post, find_due_auto_post, get_auto_plan
 from app.db.pool import create_database_pool, close_database_pool
 from app.db.review_interactions import record_review_button_interaction
@@ -48,7 +51,7 @@ class FakeBot:
     async def send_paid_media(self, **kwargs):
         from aiogram.methods import SendPaidMedia
         request = SendPaidMedia(**kwargs)
-        assert request.star_count == 1 and len(request.media) == 1
+        assert request.star_count == 5 and len(request.media) == 1
         assert request.chat_id == CHANNELS[0]
         return await self.send_photo(**kwargs)
 
@@ -66,7 +69,7 @@ async def main():
     base = get_settings()
     if base.app_env != 'testing' or base.db_port != 55432 or base.db_name != 'top3_auto_test':
         raise RuntimeError('Тест разрешён только APP_ENV=testing, DB_PORT=55432, DB_NAME=top3_auto_test')
-    settings = base.model_copy(update=dict(auto_publication_enabled=True, channel_prod_id=CHANNELS[0], channel_prod_vip_id=CHANNELS[1]))
+    settings = base.model_copy(update=dict(auto_publication_enabled=True, channel_prod_image_stars=5, channel_prod_id=CHANNELS[0], channel_prod_vip_id=CHANNELS[1]))
     pool = await create_database_pool(base)
     checks = 0
     with TemporaryDirectory() as tmp:
@@ -264,6 +267,32 @@ async def main():
             except ValueError:
                 continue
             raise AssertionError("Invalid text")
+        async def mark_universal(pid):
+            await pool.execute("""UPDATE generated_posts SET image_model_name='local_static_png_asset',
+                image_prompt_version=$2 WHERE generated_post_id=$1""", pid, OPENAI_IMAGE_VERSATILE_PROMPT_VERSION)
+
+        with patch.object(service, "Bot", FakeBot):
+            for text_only in (False, True):
+                post, batch = await fixture()
+                await mark_universal(post)
+                selected = await edit(post, text="Только правка текста") if text_only else post
+                result = await run()
+                assert result.published and result.generated_post_id == selected
+                assert [m["chat_id"] for m in FakeBot.sends] == list(CHANNELS)
+                assert all("photo" in m and "star_count" not in m for m in FakeBot.sends)
+                assert await pool.fetchval("""SELECT count(*) FROM publication_attempts
+                    WHERE generated_post_id=$1 AND request_payload->>'star_count'='0'""", selected) == 2
+                checks += 1
+
+            post, batch = await fixture()
+            await pool.execute("""UPDATE generated_posts SET image_model_name='gpt-image-2.5-flare',
+                image_prompt_version=$2 WHERE generated_post_id=$1""", post, OPENAI_IMAGE_FALLBACK_PROMPT_VERSION)
+            assert (await run()).published and FakeBot.sends[0]["star_count"] == 5
+            checks += 1
+
+        # Сначала редактируем текст, затем загружаем своё фото вместо универсального.
+        post, batch = await fixture()
+        await mark_universal(post)
         from aiogram.fsm.context import FSMContext
         from aiogram.fsm.storage.base import StorageKey
         from aiogram.fsm.storage.memory import MemoryStorage
@@ -300,7 +329,7 @@ async def main():
             raise AssertionError("Stale version accepted")
         with patch.object(service, "Bot", FakeBot):
             assert (await run()).published
-            assert FakeBot.sends[0]["star_count"] == 1 and "star_count" not in FakeBot.sends[1]
+            assert FakeBot.sends[0]["star_count"] == 5 and "star_count" not in FakeBot.sends[1]
             assert FakeBot.sends[0]["caption"] == FakeBot.sends[1]["caption"] == "<b>Новый</b> текст"
         checks += 1
 

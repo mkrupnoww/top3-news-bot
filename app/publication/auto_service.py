@@ -15,12 +15,21 @@ from app.db.auto_publications import (
     auto_delivery_statuses, claim_auto_post, finalize_auto_publication,
     find_due_auto_post, finish_auto_delivery, get_auto_plan, reserve_auto_delivery,
 )
+from app.generation.image_generator import OPENAI_IMAGE_VERSATILE_PROMPT_VERSION
 from app.generation.temporal_integrity import stale_date
 from app.generation.post_contract import MAXIMUM_POST_LENGTH
 from app.publication.approved_service import _resolve_image_file
 from app.publication.telegram_text import prepare_telegram_text
 
 logger = logging.getLogger(__name__)
+
+
+def public_photo_stars(source, settings: Settings) -> int:
+    """Цена зависит от итогового фото, а не от истории отказов модерации."""
+    if (source['image_model_name'] == 'local_static_png_asset'
+            and source['image_prompt_version'] == OPENAI_IMAGE_VERSATILE_PROMPT_VERSION):
+        return 0
+    return settings.channel_prod_image_stars
 
 
 @dataclass(frozen=True)
@@ -95,7 +104,7 @@ async def run_auto_publication(
 
         # Порядок адресатов закреплён при создании плана, включая повторы.
         for index, chat_id in enumerate(plan['target_chat_ids']):
-            stars = settings.channel_prod_image_stars if index == 0 else 0
+            stars = public_photo_stars(source, settings) if index == 0 else 0
             request = {
                 'star_count': stars, 'publication_mode': 'daily_scheduled', 'chat_id': chat_id,
                 'source_post_text': source['post_text'], 'source_text_format': source['text_format'],
