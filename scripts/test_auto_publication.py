@@ -302,7 +302,12 @@ async def main():
         msg.from_user = FakeCallback.from_user
         msg.chat = SimpleNamespace(id=REVIEWER)
         msg.bot = SimpleNamespace(send_photo=AsyncMock(), download=AsyncMock(return_value=photo))
-        msg.text = "**Новый** текст"
+        from aiogram.types import MessageEntity
+        msg.text = "**Новый** 🎬 список" + "а" * 952
+        msg.entities = [MessageEntity(type="text_link", offset=13, length=6,
+                        url="https://example.org/long-list?sort=year&filter=movies")]
+        linked_text = "**Новый** 🎬 [список](https://example.org/long-list?sort=year&filter=movies)" + "а" * 952
+        assert len(linked_text) > 1000
         FakeCallback.data = f"review:text:{post}:{digest[:16]}"
         await handle_review_callback(FakeCallback(), pool, state)
         await handle_manual_revision(msg, pool, state)
@@ -319,7 +324,7 @@ async def main():
         assert msg.bot.send_photo.await_count == 2 and await state.get_state() is None
         image_id = await pool.fetchval("SELECT generated_post_id FROM generated_posts WHERE batch_id=$1 AND version_number=3",batch)
         source = await find_due_auto_post(pool, now=NOW)
-        assert source["generated_post_id"] == image_id and source["post_text"] == "**Новый** текст"
+        assert source["generated_post_id"] == image_id and source["post_text"] == linked_text
         assert source["image_sha256"] == sha256(png).hexdigest()
         try:
             await edit(post, text="Устаревший текст")
@@ -330,7 +335,8 @@ async def main():
         with patch.object(service, "Bot", FakeBot):
             assert (await run()).published
             assert FakeBot.sends[0]["star_count"] == 5 and "star_count" not in FakeBot.sends[1]
-            assert FakeBot.sends[0]["caption"] == FakeBot.sends[1]["caption"] == "<b>Новый</b> текст"
+            assert FakeBot.sends[0]["caption"] == FakeBot.sends[1]["caption"] == (
+                '<b>Новый</b> 🎬 <a href="https://example.org/long-list?sort=year&amp;filter=movies">список</a>' + "а" * 952)
         checks += 1
 
         post, batch = await fixture()

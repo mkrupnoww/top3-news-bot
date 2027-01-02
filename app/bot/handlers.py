@@ -13,6 +13,7 @@ from aiogram.types import (
     Message,
 )
 
+from app.text_links import caption_length, editor_markdown
 from app.bot.manual_revision import read_upload, save_manual_revision
 from app.bot.review_source_messages import (
     build_review_source_messages,
@@ -309,7 +310,7 @@ async def handle_review(
         )
         return
 
-    if len(draft.post_text) > MAXIMUM_POST_LENGTH:
+    if caption_length(draft.post_text, draft.text_format) > MAXIMUM_POST_LENGTH:
         await message.answer(
             "Черновик превышает допустимую "
             "длину выпуска "
@@ -538,6 +539,8 @@ async def handle_review_callback(
             await send_callback_message(callback,
                 f"Пришли полный текст поста одним сообщением до {MAXIMUM_POST_LENGTH} символов, "
                 "включая заголовок и подпись. Жирный шрифт — **текст**. "
+                "Чтобы встроить ссылку, выдели слова и выбери «Создать ссылку» в Telegram "
+                "или напиши [полный список](https://example.com). Адрес не входит в лимит. "
                 "Картинка сохранится. Отмена ввода — /cancel. Ниже текст для копирования.")
             await callback.message.answer(draft.post_text, parse_mode=None, disable_web_page_preview=True)
             return
@@ -696,7 +699,7 @@ async def handle_manual_revision(message: Message, db_pool: asyncpg.Pool, state:
         if await state.get_state() == ReviewRevisionStates.manual_text.state:
             if not message.text or message.text.startswith("/"):
                 raise ValueError("Пришли полный текст сообщения или /cancel.")
-            change = {"text": message.text}
+            change = {"text": editor_markdown(message.text, getattr(message, "entities", None))}
         else:
             change = {"png": await read_upload(message)}
         new_id = await save_manual_revision(

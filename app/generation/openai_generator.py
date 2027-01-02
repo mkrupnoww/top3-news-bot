@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.text_links import PROJECT_LINK_PATTERN, caption_length, link_url
 from app.ranking.openai_usage import (
     OpenAICostEstimate,
     OpenAITokenUsage,
@@ -34,17 +35,17 @@ from app.generation.post_contract import (
 )
 
 OPENAI_POST_GENERATOR_VERSION = (
-    "openai_telegram_post_generator_v13"
+    "openai_telegram_post_generator_v14"
 )
 
 logger = logging.getLogger(__name__)
 
 OPENAI_POST_PROMPT_VERSION = (
-    "movie_news_telegram_post_prompt_v10"
+    "movie_news_telegram_post_prompt_v11"
 )
 
 OPENAI_POST_REVISION_PROMPT_VERSION = (
-    "movie_news_telegram_post_revision_prompt_v7"
+    "movie_news_telegram_post_revision_prompt_v8"
 )
 
 OPENAI_POST_TEXT_FORMAT = "markdown"
@@ -177,6 +178,14 @@ class StructuredGenerationClient(
         ...
 
 
+def _validate_linked_text(value, handler):
+    """Применяет прежние ограничения полей к тексту без скрытых адресов."""
+    if isinstance(value, str) and PROJECT_LINK_PATTERN.search(value):
+        handler(PROJECT_LINK_PATTERN.sub(lambda m: m["label"], value))
+        return value.strip()
+    return handler(value)
+
+
 class OpenAIGeneratedNewsPayload(
     BaseModel
 ):
@@ -207,6 +216,8 @@ class OpenAIGeneratedNewsPayload(
         max_length=MAXIMUM_BODY_LENGTH,
         description="Полный содержательный абзац новости, начинающийся с headline; без повторного заголовка.",
     )
+
+    _linked_body = field_validator("body", mode="wrap")(_validate_linked_text)
 
     # Service metadata is attached by Python after the model response.
     # The model JSON schema itself does not need to return these fields.
@@ -257,6 +268,8 @@ class OpenAIGeneratedPostPayload(
         max_length=3,
     )
 
+    _linked_post = field_validator("post_text", mode="wrap")(_validate_linked_text)
+
     @field_validator("post_text")
     @classmethod
     def normalize_post_text(
@@ -273,7 +286,7 @@ class OpenAIGeneratedPostPayload(
             )
 
         if (
-            len(normalized_value)
+            caption_length(normalized_value)
             > MAXIMUM_POST_LENGTH
         ):
             raise ValueError(
@@ -316,6 +329,15 @@ class OpenAIGeneratedPostPayload(
 
 
 FACT_RULES = """
+Если новость посвящена длинному списку фильмов, номинантов или победителей,
+сообщи главный вывод и несколько примеров. Если сам первоисточник содержит
+полный список, можно один раз встроить в body после начальной фразы ссылку
+на него. Пометь естественные слова так: [полный список фильмов](source).
+Это единственное исключение для ссылок на статьи. Python подставит source_url
+именно этой новости. Не пиши адрес сам. Не ссылайся на пересказ, анонс
+или статью, где наличие полного списка не подтверждено. При самопроверке
+и правках сохраняй уместную ссылку, возвращая её с маркером (source).
+
 Дата выпуска publication_date_utc является точкой отсчёта для всего поста.
 Не подменяй её датой из памяти, датой обучения или датой старой статьи.
 source_published_at — время публикации материала, не обязательно дата события.
@@ -414,12 +436,12 @@ SYSTEM_INSTRUCTIONS = """
 14. Не включай технические показатели, баллы,
     news_id или внутренние объяснения оценщика
     в текст публикации.
-15. Не вставляй ссылки на исходные статьи.
+15. Ссылку на исходную статью допускай только по правилу длинных списков.
 16. Не добавляй длинный перечень источников.
 17. Поля official_trailer_url и
     official_trailer_channel_name являются
     служебными подтверждёнными данными. Никогда
-    не вставляй URL трейлера, Markdown-ссылку или
+    не вставляй URL трейлера, ссылку на трейлер или
     отдельную строку «Официальный трейлер» в
     headline, body или черновой post_text.
 18. Python-код сам детерминированно добавит
@@ -746,7 +768,7 @@ SELF_REVIEW_SYSTEM_INSTRUCTIONS = """
 8. Названия фильмов и сериалов сохраняй в исходном
    написании, если нет надёжно подтверждённого
    русского названия.
-9. Не добавляй в headline/body ссылки на веб-источники,
+9. Кроме маркера списка в body, не добавляй ссылки на веб-источники,
    поисковые цитаты, список источников или объяснение
    своей проверки. Если переданы official_trailer_url /
    official_trailer_channel_name, не вставляй trailer URL
@@ -1484,7 +1506,8 @@ def _validate_generated_body(
         field_name=f"body position={position}",
     )
 
-    if _HASHTAG_PATTERN.search(normalized_body):
+    visible_body = PROJECT_LINK_PATTERN.sub(lambda m: m["label"], normalized_body)
+    if _HASHTAG_PATTERN.search(visible_body):
         raise ValueError(
             "Хештеги в body запрещены: "
             f"position={position}"
@@ -1500,7 +1523,7 @@ def _validate_generated_body(
     )
 
     for fragment in forbidden_fragments:
-        if fragment in normalized_body:
+        if fragment in visible_body:
             raise ValueError(
                 "body содержит служебный "
                 "элемент шаблона: "
@@ -1508,14 +1531,14 @@ def _validate_generated_body(
                 f"fragment={fragment!r}"
             )
 
-    if normalized_body.count("**") % 2 != 0:
+    if visible_body.count("**") % 2 != 0:
         raise ValueError(
             "В body обнаружен непарный "
             "маркер жирного текста **: "
             f"position={position}"
         )
 
-    if normalized_body.count("__") % 2 != 0:
+    if visible_body.count("__") % 2 != 0:
         raise ValueError(
             "В body обнаружен непарный "
             "маркер курсива __: "
@@ -1583,6 +1606,30 @@ def build_official_trailer_markdown(
     return f"[{label}]({normalized_url})"
 
 
+_LIST_LINK = re.compile(r"\[([^\[\]\r\n]+)\]\((source|https?://[^\s<>()]+)\)", re.I)
+
+
+def _resolve_list_link(body: str, headline: str, source_url: str) -> str:
+    """Адрес берём только из текущей новости, произвольные ссылки снимаем."""
+    try:
+        url = link_url(source_url.strip())
+    except ValueError:
+        url = None
+    used = False
+
+    def replace_match(match):
+        nonlocal used
+        label, target = match.groups()
+        if (used or not url or target not in ("source", url)
+                or match.start() < len(headline) and body.startswith(headline)
+                or not label.strip() or "**" in label or "__" in label):
+            return label
+        used = True
+        return f"[{label}]({url})"
+
+    return _LIST_LINK.sub(replace_match, body)
+
+
 def _attach_trailer_metadata_to_payload(
     payload: OpenAIGeneratedPostPayload,
     source_items: tuple[GenerationNewsItem, ...],
@@ -1601,6 +1648,9 @@ def _attach_trailer_metadata_to_payload(
         updated_items.append(
             generated_item.model_copy(
                 update={
+                    "body": _resolve_list_link(
+                        generated_item.body, generated_item.headline, source_item.source_url,
+                    ),
                     "official_trailer_url": source_item.official_trailer_url,
                     "official_trailer_channel_name": (
                         source_item.official_trailer_channel_name
@@ -1736,9 +1786,9 @@ def build_top3_post_text(
         + POST_AUTOMATION_LINE
     )
 
-    if len(post_text) > MAXIMUM_POST_LENGTH:
+    if caption_length(post_text) > MAXIMUM_POST_LENGTH:
         raise PostTextLengthOverflowError(
-            actual_length=len(post_text),
+            actual_length=caption_length(post_text),
             maximum_length=MAXIMUM_POST_LENGTH,
         )
 

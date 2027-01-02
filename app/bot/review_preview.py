@@ -9,6 +9,7 @@ from aiogram.types import (
     Message,
 )
 
+from app.text_links import caption_length
 from app.db.review_queue import ReviewDraftPreview
 from app.generation.post_contract import (
     MAXIMUM_POST_LENGTH,
@@ -101,7 +102,7 @@ def prepare_review_photo(
     PNG + caption с форматированием проекта.
     """
 
-    if len(draft.post_text) > MAXIMUM_POST_LENGTH:
+    if caption_length(draft.post_text, draft.text_format) > MAXIMUM_POST_LENGTH:
         raise ValueError(
             "Текст review-preview превышает "
             "допустимую длину выпуска: "

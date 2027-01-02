@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from app.text_links import caption_length
 from app.generation.openai_generator import (
     OpenAIGeneratedNewsPayload,
     OpenAIGeneratedPostPayload,
@@ -142,7 +143,7 @@ def body_has_suspicious_unterminated_tail(
         return False
 
     return (
-        len(normalized)
+        caption_length(normalized)
         >= _SUSPICIOUS_UNTERMINATED_BODY_MIN_LENGTH
         and not body_has_terminal_punctuation(
             normalized
@@ -397,8 +398,8 @@ def _compact_items_to_post_limit(
                 candidate_bodies
             ):
                 reduction = (
-                    len(current_body)
-                    - len(candidate_body)
+                    caption_length(current_body)
+                    - caption_length(candidate_body)
                 )
 
                 if reduction <= 0:
@@ -584,13 +585,13 @@ def validate_generated_post_integrity(
         )
     else:
         if (
-            len(canonical_post_text)
+            caption_length(canonical_post_text)
             > MAXIMUM_POST_LENGTH
         ):
             issues.append(
                 "Канонический post_text "
                 "превышает допустимую длину: "
-                f"actual={len(canonical_post_text)}, "
+                f"actual={caption_length(canonical_post_text)}, "
                 f"limit={MAXIMUM_POST_LENGTH}."
             )
 

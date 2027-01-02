@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 
 from PIL import Image, ImageOps
 
+from app.text_links import caption_length
 from app.db.review_queue import PENDING_REVIEW_CHANGES
 from app.generation.post_contract import MAXIMUM_POST_LENGTH
 from app.generation.temporal_integrity import stale_date
@@ -63,7 +64,7 @@ async def save_manual_revision(pool, *, post_id, user_id, expected_sha, text=Non
     if (text is None) == (png is None):
         raise ValueError("Выбери текст или картинку.")
     if text is not None:
-        if not text.strip() or len(text) > MAXIMUM_POST_LENGTH:
+        if not text.strip() or caption_length(text) > MAXIMUM_POST_LENGTH:
             raise ValueError(f"Пришли полный текст от 1 до {MAXIMUM_POST_LENGTH} символов.")
         prepare_telegram_text(text, text_format="markdown")
     async with pool.acquire() as db, db.transaction():
@@ -99,9 +100,10 @@ async def save_manual_revision(pool, *, post_id, user_id, expected_sha, text=Non
                 CASE WHEN $6='image' THEN text_model_name END,
                 CASE WHEN $6='image' THEN text_prompt_version END,
                 generation_metadata || jsonb_build_object('manual_revision',$6::text,
-                   'source_generated_post_id',generated_post_id,'post_length',length($2::text))
+                   'source_generated_post_id',generated_post_id,'post_length',$7::int)
             FROM generated_posts WHERE generated_post_id=$1 RETURNING generated_post_id""",
-            post_id, text or row["post_text"], "markdown" if text else row["text_format"], path, digest, kind)
+            post_id, text or row["post_text"], "markdown" if text else row["text_format"], path, digest, kind,
+            caption_length(text or row["post_text"], "markdown" if text else row["text_format"]))
         await db.execute("""INSERT INTO review_actions
             (generated_post_id, reviewer_type, reviewer_telegram_user_id, decision,comment_text,review_details)
             VALUES ($1,'human',$2,'comment','Ручная правка в Telegram',

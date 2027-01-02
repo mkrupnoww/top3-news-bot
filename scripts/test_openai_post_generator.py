@@ -378,15 +378,15 @@ def test_metadata_and_request() -> None:
     )
 
     assert OPENAI_POST_GENERATOR_VERSION == (
-        "openai_telegram_post_generator_v13"
+        "openai_telegram_post_generator_v14"
     )
 
     assert OPENAI_POST_PROMPT_VERSION == (
-        "movie_news_telegram_post_prompt_v10"
+        "movie_news_telegram_post_prompt_v11"
     )
 
     assert OPENAI_POST_REVISION_PROMPT_VERSION == (
-        "movie_news_telegram_post_revision_prompt_v7"
+        "movie_news_telegram_post_revision_prompt_v8"
     )
 
     request = generator.build_request(

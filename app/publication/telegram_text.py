@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from html import escape
 import re
 
+from app.text_links import PROJECT_LINK_PATTERN
+
 
 PROJECT_BOLD_PATTERN = re.compile(
     r"\*\*(?=\S)(.+?)(?<=\S)\*\*"
@@ -9,11 +11,6 @@ PROJECT_BOLD_PATTERN = re.compile(
 
 PROJECT_ITALIC_PATTERN = re.compile(
     r"__(?=\S)(.+?)(?<=\S)__"
-)
-
-PROJECT_LINK_PATTERN = re.compile(
-    r"\[(?P<label>[^\]\r\n]+)\]"
-    r"\((?P<url>https?://[^\s<>()]+)\)"
 )
 
 PROJECT_SEPARATOR_LINE_PATTERN = re.compile(
@@ -93,6 +90,7 @@ def _validate_project_markdown(
         )
     )
 
+    markdown_text = PROJECT_LINK_PATTERN.sub("", markdown_text)
     bold_marker_count = markdown_text.count(
         "**"
     )
@@ -206,16 +204,6 @@ def _convert_markdown_line_to_html(
         )
     )
 
-    for placeholder, link_html in (
-        link_html_by_placeholder.items()
-    ):
-        converted_line = (
-            converted_line.replace(
-                placeholder,
-                link_html,
-            )
-        )
-
     if "**" in converted_line:
         raise ValueError(
             "Не удалось однозначно преобразовать "
@@ -226,6 +214,16 @@ def _convert_markdown_line_to_html(
         raise ValueError(
             "Не удалось однозначно преобразовать "
             "маркер курсива __."
+        )
+
+    for placeholder, link_html in (
+        link_html_by_placeholder.items()
+    ):
+        converted_line = (
+            converted_line.replace(
+                placeholder,
+                link_html,
+            )
         )
 
     return converted_line

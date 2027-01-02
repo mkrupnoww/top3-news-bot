@@ -4,6 +4,7 @@ from typing import Any, Mapping
 
 import asyncpg
 
+from app.text_links import caption_length
 from app.generation.openai_generator import (
     OPENAI_POST_REVISION_PROMPT_VERSION,
     OpenAIPostGenerationResult,
@@ -345,7 +346,7 @@ def _prepare_generation_result(
             "post_text не может быть пустым."
         )
 
-    if len(post_text) > MAXIMUM_POST_LENGTH:
+    if caption_length(post_text) > MAXIMUM_POST_LENGTH:
         raise ValueError(
             "post_text превышает допустимую "
             "длину выпуска: "
@@ -599,7 +600,7 @@ def _build_revision_generation_metadata(
         "news_ids": list(news_ids),
         "news_count": 3,
         "generated_items": generated_items,
-        "post_length": len(post_text),
+        "post_length": caption_length(post_text),
         "openai_usage": (
             _build_usage_payload(usage)
         ),

@@ -8,6 +8,7 @@ from aiogram import Bot
 from aiogram.enums import ChatType
 from aiogram.types import FSInputFile
 
+from app.text_links import caption_length
 from app.db.approved_publications import (
     prepare_approved_publication,
 )
@@ -239,7 +240,7 @@ async def publish_approved_post(
         generated_post_id=generated_post_id,
     )
 
-    if len(source_post_text) > MAXIMUM_POST_LENGTH:
+    if caption_length(source_post_text, source_text_format) > MAXIMUM_POST_LENGTH:
         raise ValueError(
             "Текст публикации превышает "
             "допустимую длину выпуска: "

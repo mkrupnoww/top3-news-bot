@@ -10,6 +10,7 @@ from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter, TelegramUnauthorizedError
 from aiogram.types import FSInputFile, InputPaidMediaPhoto
 
+from app.text_links import caption_length
 from app.config import Settings
 from app.db.auto_publications import (
     auto_delivery_statuses, claim_auto_post, finalize_auto_publication,
@@ -70,7 +71,7 @@ async def run_auto_publication(
         if any(stale_date(paragraph, now.astimezone(UTC).date())
                for paragraph in source['post_text'].split('\n\n')):
             raise ValueError('Противоречие с датой выпуска перед автопубликацией')
-        if len(source['post_text']) > MAXIMUM_POST_LENGTH:
+        if caption_length(source['post_text'], source['text_format']) > MAXIMUM_POST_LENGTH:
             raise ValueError('Слишком длинный текст для автопубликации')
         image = _resolve_image_file(image_path=source['image_path'], expected_sha256=source['image_sha256'])
         caption = prepare_telegram_text(source['post_text'], text_format=source['text_format'])
