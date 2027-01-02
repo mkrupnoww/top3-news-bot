@@ -3,6 +3,7 @@ import asyncio
 import json
 from pydantic import ValidationError
 
+from app.text_links import caption_length
 from app.generation.openai_generator import (
     OpenAIGeneratedNewsPayload, OpenAIGeneratedPostPayload,
     OpenAITelegramPostGenerator, build_top3_post_text,
@@ -59,7 +60,7 @@ async def main():
     trailer_items = [item.model_copy(update={'official_trailer_url':'https://www.youtube.com/watch?v=testvideo01',
                      'official_trailer_channel_name':'Test Studio'}) if item.position==1 else item for item in items]
     compacted = build_deterministic_integrity_fallback(payload.model_copy(update={'items':trailer_items}))
-    assert len(compacted.post_text)<=1000
+    assert caption_length(compacted.post_text)<=1000
     assert 'https://www.youtube.com/watch?v=testvideo01' in compacted.post_text
     assert [v.news_id for v in compacted.items]==[201,202,203]
     assert not validate_generated_post_integrity(compacted)

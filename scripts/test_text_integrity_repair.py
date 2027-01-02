@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from app.text_links import caption_length
 from app.generation.openai_generator import (
     GenerationModelRequest,
     GenerationModelResponse,
@@ -234,7 +235,7 @@ def _overflow_payload() -> OpenAIGeneratedPostPayload:
     required_extra = (
         MAXIMUM_POST_LENGTH
         + 1
-        - len(base_post_text)
+        - caption_length(base_post_text)
     )
 
     if required_extra <= 0:
@@ -346,7 +347,7 @@ def _priority_overflow_payload() -> tuple[
     required_extra = (
         MAXIMUM_POST_LENGTH
         + 1
-        - len(base_post_text)
+        - caption_length(base_post_text)
     )
 
     if required_extra <= 0:
@@ -484,7 +485,7 @@ async def main() -> int:
     )
 
     if (
-        len(compacted_payload.post_text)
+        caption_length(compacted_payload.post_text)
         > MAXIMUM_POST_LENGTH
     ):
         raise AssertionError(

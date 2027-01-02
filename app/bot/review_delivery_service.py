@@ -9,6 +9,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import InlineKeyboardMarkup
 
+from app.text_links import caption_length
 from app.bot.review_preview import (
     ReviewPhotoSender,
     prepare_review_photo,
@@ -134,9 +135,7 @@ def _request_payload(
             reviewer.telegram_user_id
         ),
         "image_sha256": draft.image_sha256,
-        "post_length": len(
-            draft.post_text
-        ),
+        "post_length": caption_length(draft.post_text, draft.text_format),
     }
 
 
